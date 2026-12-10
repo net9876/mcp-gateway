@@ -9,6 +9,8 @@ COPY src ./src
 RUN uv sync --locked --no-dev
 
 FROM python:3.12-slim
+# Pick up Debian security fixes newer than the base image (trivy gate in CI).
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home mcpgw
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv

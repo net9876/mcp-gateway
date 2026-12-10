@@ -53,7 +53,6 @@ jobs:
 
   terraform:
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('infra/terraform/**/*.tf') != '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: hashicorp/setup-terraform@v4
