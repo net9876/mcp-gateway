@@ -1,0 +1,106 @@
+"""Upstream MCP client adapter (Streamable HTTP) built on the official SDK ``Client``.
+
+M1 opens one upstream connection per gateway request. With ``mode="auto"`` the SDK
+probes ``server/discover`` and falls back to ``initialize`` for 2025-era servers, so the
+gateway talks to either protocol era without its own negotiation code. Connection
+pooling and the legacy-SSE/stdio adapters are M3/M5 (see ADR 0002).
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+
+import anyio
+import httpx2
+import mcp_types as types
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from mcpgw.dataplane.egress import TransportFactory, make_upstream_client
+from mcpgw.registry.static import UpstreamServer
+
+MAX_LIST_PAGES = 50
+GATEWAY_CLIENT_INFO = types.Implementation(name="mcpgw", version="0.1.0")
+
+
+class UpstreamPool:
+    """Holds one egress-restricted HTTP client and a tools/list cache per upstream."""
+
+    def __init__(
+        self,
+        *,
+        timeout: float,
+        tools_cache_seconds: float,
+        transport_factory: TransportFactory | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._timeout = timeout
+        self._ttl = tools_cache_seconds
+        self._transport_factory = transport_factory
+        self._clock = clock
+        self._http: dict[str, httpx2.AsyncClient] = {}
+        self._tools: dict[str, tuple[float, list[types.Tool]]] = {}
+        self._locks: dict[str, anyio.Lock] = {}
+
+    def _http_for(self, server: UpstreamServer) -> httpx2.AsyncClient:
+        client = self._http.get(server.alias)
+        if client is None:
+            client = make_upstream_client(
+                server.allowed_hosts,
+                timeout=self._timeout,
+                transport_factory=self._transport_factory,
+            )
+            self._http[server.alias] = client
+        return client
+
+    @asynccontextmanager
+    async def session(self, server: UpstreamServer) -> AsyncIterator[Client]:
+        transport = streamable_http_client(
+            server.url, http_client=self._http_for(server), terminate_on_close=True
+        )
+        async with Client(
+            transport,
+            mode="auto",
+            client_info=GATEWAY_CLIENT_INFO,
+            read_timeout_seconds=self._timeout,
+            cache=None,
+        ) as client:
+            yield client
+
+    async def list_tools(self, server: UpstreamServer) -> list[types.Tool]:
+        lock = self._locks.setdefault(server.alias, anyio.Lock())
+        async with lock:
+            cached = self._tools.get(server.alias)
+            if cached and self._clock() - cached[0] < self._ttl:
+                return cached[1]
+            tools: list[types.Tool] = []
+            async with self.session(server) as client:
+                cursor: str | None = None
+                for _ in range(MAX_LIST_PAGES):
+                    page = await client.list_tools(cursor=cursor)
+                    tools.extend(page.tools)
+                    cursor = page.next_cursor
+                    if not cursor:
+                        break
+            self._tools[server.alias] = (self._clock(), tools)
+            return tools
+
+    async def call_tool(
+        self, server: UpstreamServer, tool: str, arguments: dict[str, Any] | None
+    ) -> types.CallToolResult:
+        async with self.session(server) as client:
+            return await client.call_tool(tool, arguments)
+
+    def invalidate(self, alias: str | None = None) -> None:
+        if alias is None:
+            self._tools.clear()
+        else:
+            self._tools.pop(alias, None)
+
+    async def aclose(self) -> None:
+        for c in self._http.values():
+            await c.aclose()
+        self._http.clear()

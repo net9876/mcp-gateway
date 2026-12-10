@@ -1,0 +1,9 @@
+# Test agent for the lab. The Entra client ID is tenant-specific, so it is read from the
+# environment variable named below (keeps the repo publish-safe, DEC-05).
+name: agent-sample-lab
+client_id_env: MCPGW_AGENT_SAMPLE_LAB_CLIENT_ID
+owner: gateway-maintainers
+purpose: Sample agent used by examples/agent_client.py and the M1 acceptance tests.
+grants:
+  - server: mslearn
+  - server: everything

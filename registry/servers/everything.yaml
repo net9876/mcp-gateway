@@ -1,0 +1,12 @@
+# Official MCP test server, run locally by docker compose (conformance fixture).
+# Package @modelcontextprotocol/server-everything, mode streamableHttp on port 3001.
+alias: everything
+url: http://everything:3001/mcp
+description: Official MCP reference/test server (local fixture).
+state: sandbox
+tier: T4
+hosting: self-hosted
+allowed_hosts:
+  - everything
+test_agents:
+  - agent-sample-lab
