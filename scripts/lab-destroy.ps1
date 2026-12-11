@@ -15,6 +15,12 @@ param(
 . "$PSScriptRoot/lab-common.ps1"
 [string[]] $approve = @(); if ($AutoApprove) { $approve = @('-auto-approve') }
 Initialize-LabTerraform
+# The database and Entra admins are children of the PostgreSQL server and are deleted
+# with it. Deleting them one by one first is slow and fails on the Azure side
+# (connection reset / polling deadline), so they are dropped from state instead.
+$children = terraform "-chdir=$TfDir" state list |
+  Where-Object { $_ -match '^module\.lab\.azurerm_postgresql_flexible_server_(database|active_directory_administrator)\.' }
+foreach ($c in $children) { terraform "-chdir=$TfDir" state rm $c | Out-Null }
 if ($IncludeEntra) {
   terraform "-chdir=$TfDir" destroy '-input=false' @approve
 } else {
