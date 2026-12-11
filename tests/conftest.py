@@ -148,6 +148,7 @@ class Upstream:
     server: Server[Any]
     seen_headers: list[dict[str, str]]
     calls: list[tuple[str, dict[str, Any] | None]]
+    tools: list[types.Tool]
 
 
 def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
@@ -190,7 +191,7 @@ def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
 
     server: Server[Any] = Server("stub-upstream", on_list_tools=list_tools, on_call_tool=call_tool)
     app = server.streamable_http_app(streamable_http_path="/api/mcp", host="upstream.test")
-    return Upstream(app=app, server=server, seen_headers=seen, calls=calls)
+    return Upstream(app=app, server=server, seen_headers=seen, calls=calls, tools=tools)
 
 
 # --- Gateway ----------------------------------------------------------------------------
@@ -268,6 +269,7 @@ async def running_gateway(
         resource_url=GATEWAY_URL,
         allowed_hosts=["gateway.test"],
         tools_cache_seconds=0,
+        drift_check_seconds=0,
     )
     app = create_app(
         settings,

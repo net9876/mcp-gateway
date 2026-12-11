@@ -1,12 +1,31 @@
-# Microsoft Learn MCP server (public, read-only docs search). M1 upstream.
+# Microsoft Learn MCP server (public, read-only docs search). First upstream (M1).
+# Not listed in the official MCP Registry as of 2026-12-11, so the name is the
+# reverse-DNS form of its host.
 # Source: https://learn.microsoft.com/en-us/training/support/mcp-developer-reference
-alias: mslearn
-url: https://learn.microsoft.com/api/mcp
+$schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+name: com.microsoft.learn/mcp
+title: Microsoft Learn
 description: Microsoft Learn documentation search and fetch (public, no auth).
-state: approved
-tier: T3            # onboarding scale T1 Critical .. T4 Low; third-party modifier applied
-hosting: third-party-remote
-allowed_hosts:
-  - learn.microsoft.com
-destructive_tools: []
-test_agents: []
+version: "2026.12.11"   # the remote server publishes no version; the date it was pinned
+websiteUrl: https://learn.microsoft.com/en-us/training/support/mcp
+remotes:
+  - type: streamable-http
+    url: https://learn.microsoft.com/api/mcp
+_meta:
+  io.github.net9876.mcpgw/gateway:
+    alias: mslearn
+    lifecycle: approved
+    tier: T3                     # T4 read-only docs, +1 third-party modifier (onboarding 9a)
+    hosting: third-party-remote
+    owner_team: gateway-maintainers
+    data_classification: public
+    protocol_versions: ["2026-07-28"]   # detected by mcpgw probe, 2026-12-11
+    egress_hosts: [learn.microsoft.com]
+    destructive_tools: []
+    terms_url: https://learn.microsoft.com/en-us/legal/termsofuse
+    # Approved tool definitions (LIFE-002). A change upstream hides the tool until this
+    # block is updated in a reviewed PR. Regenerate with: mcpgw probe mslearn --pins
+    pinned_tools:
+      microsoft_code_sample_search: 2cf9d9378c09c45f3cc1f7a8eb76937c4e42aabcd0aeb50dba8072cf36b0d057
+      microsoft_docs_fetch: cd972cb99eeee36091c51acd9444cfbbc28d94d6960428ebbe7fe7a32fd7f9e9
+      microsoft_docs_search: 8b42bfde20bc61364e808a7700c92c28dc2556d3ab9b99512397fe6adac1f3a7

@@ -12,7 +12,13 @@ uv run pytest -m live                     # live test against public Microsoft L
 uv run ruff check . && uv run ruff format --check . && uv run pyright
 docker run --rm -v "$PWD/policies:/p" openpolicyagent/opa:1.23.2 test /p -v   # Rego tests
 uv run python scripts/gen_traceability.py # after adding @pytest.mark.req markers
-uv run mcpgw validate                     # registry manifests
+uv run mcpgw manifest validate            # registry manifests (schema, egress, cross-file)
+uv run mcpgw probe mslearn --pins          # intake probe: protocol revision, tools, pinned_tools block
+# With MCPGW_DATABASE_URL set (PostgreSQL, or sqlite+aiosqlite:///./dev.db locally):
+uv run mcpgw db upgrade                     # migrations
+uv run mcpgw manifest apply --all           # make the database match registry/ (idempotent, audited)
+uv run mcpgw suspend server mslearn --reason "..."   # kill switch; also tool <alias.tool> | agent <name>
+uv run mcpgw suspensions / reinstate <id>
 # Quick start without Azure:
 uv run python scripts/dev_token.py init && docker compose -f docker/compose.yaml up --build
 ```

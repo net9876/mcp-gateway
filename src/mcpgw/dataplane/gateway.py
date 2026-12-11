@@ -11,7 +11,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import mcp_types as types
@@ -21,6 +21,7 @@ from mcp.server.lowlevel import Server
 from mcp.shared.exceptions import MCPError
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
+from mcpgw.dataplane import pins
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import Principal, principal_from
 from mcpgw.policy.pdp import Decision, PolicyDecisionPoint
@@ -43,6 +44,56 @@ class GatewayDeps:
     audit: AuditSink
     separator: str = "."
     governance_namespace: str = "io.github.net9876.mcpgw/gateway"
+    # (server, tool, live hash) already reported as drifted by this process.
+    drift_reported: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
+
+
+SUSPENDED = "mcpgw.suspended"
+PIN_POLICY = {"drifted": "mcpgw.tool_drift", "unpinned": "mcpgw.tool_not_pinned"}
+
+
+def pinned_tools(
+    deps: GatewayDeps, server: UpstreamServer, tools: list[types.Tool]
+) -> list[types.Tool]:
+    """Tools the gateway may serve for ``server``; report each new drift once (LIFE-002)."""
+    if not pins.enforced(server):
+        return tools
+    assert server.pinned_tools is not None
+    out: list[types.Tool] = []
+    for tool in tools:
+        state, digest = pins.status(server, tool)
+        if state == "pinned":
+            out.append(tool)
+            continue
+        key = (server.alias, tool.name, digest)
+        if key in deps.drift_reported:
+            continue
+        deps.drift_reported.add(key)
+        log.warning("tool %s.%s hidden: %s", server.alias, tool.name, state)
+        deps.audit.emit(
+            AuditEvent(
+                method="registry/drift",
+                decision="deny",
+                request_id=uuid.uuid4().hex,
+                server=server.alias,
+                tool=tool.name,
+                policy_id=PIN_POLICY[state],
+                detail={"pinned_hash": server.pinned_tools.get(tool.name), "live_hash": digest},
+            )
+        )
+    return out
+
+
+async def check_drift(deps: GatewayDeps) -> None:
+    """Periodic refresh: re-list pinned servers so drift is found without agent traffic."""
+    for server in deps.registry().servers.values():
+        if not pins.enforced(server):
+            continue
+        deps.upstreams.invalidate(server.alias)
+        try:
+            pinned_tools(deps, server, await deps.upstreams.list_tools(server))
+        except Exception as exc:
+            log.warning("drift check %s failed: %s", server.alias, type(exc).__name__)
 
 
 def _request_id(ctx: ServerRequestContext[Any]) -> str:
@@ -123,6 +174,24 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 )
             )
             raise MCPError(ERR_UNAUTHENTICATED, "Unauthenticated")
+        if deps.registry().suspended("agent", principal.agent.name):
+            deps.audit.emit(
+                AuditEvent(
+                    method=method,
+                    decision="deny",
+                    request_id=_request_id(ctx),
+                    trace_id=_trace_id(ctx),
+                    agent_id=principal.client_id,
+                    agent_name=principal.agent.name,
+                    policy_id=SUSPENDED,
+                    error_code="forbidden",
+                )
+            )
+            raise MCPError(
+                ERR_FORBIDDEN,
+                f"Denied by policy {SUSPENDED}: agent is suspended",
+                data={"policy_id": SUSPENDED, "reason": "agent is suspended"},
+            )
         return principal
 
     def stamp(tool: types.Tool, server: UpstreamServer, exposed: str) -> types.Tool:
@@ -145,7 +214,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         candidates: list[tuple[UpstreamServer, types.Tool]] = []
         upstream_errors: dict[str, str] = {}
         for server in reg.servers.values():
-            if server.state == "retired":
+            if server.state == "retired" or reg.suspended("server", server.alias):
                 continue
             try:
                 tools = await deps.upstreams.list_tools(server)
@@ -153,7 +222,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 log.warning("upstream %s tools/list failed: %s", server.alias, type(exc).__name__)
                 upstream_errors[server.alias] = type(exc).__name__
                 continue
-            candidates.extend((server, t) for t in tools)
+            candidates.extend(
+                (server, t)
+                for t in pinned_tools(deps, server, tools)
+                if not reg.suspended("tool", f"{server.alias}.{t.name}")
+            )
 
         decisions = await deps.pdp.decide_batch(
             [
@@ -222,6 +295,16 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             finish("deny", error_code="unknown_tool", policy_id="gateway.routing")
             raise MCPError(ERR_UNKNOWN_TOOL, f"Unknown tool: {exposed}")
 
+        # LIFE-003 kill switch: checked before anything reaches the upstream or the PDP.
+        if reg.suspended("server", alias) or reg.suspended("tool", f"{alias}.{upstream_tool}"):
+            what = "server" if reg.suspended("server", alias) else "tool"
+            finish("deny", policy_id=SUSPENDED, error_code="forbidden")
+            raise MCPError(
+                ERR_FORBIDDEN,
+                f"Denied by policy {SUSPENDED}: {what} is suspended",
+                data={"policy_id": SUSPENDED, "reason": f"{what} is suspended", "request_id": rid},
+            )
+
         # Look the tool up in the (cached) upstream listing for its annotations; a tool the
         # upstream does not list is still subject to policy, and the upstream decides.
         tool_def: types.Tool | None = None
@@ -232,6 +315,23 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     break
         except Exception:
             tool_def = None
+
+        # LIFE-002: a pinned server serves only tools whose live definition matches the pin.
+        if pins.enforced(server):
+            pin_state = pins.status(server, tool_def)[0] if tool_def else "unverified"
+            if pin_state != "pinned":
+                pinned_tools(deps, server, [tool_def] if tool_def else [])
+                policy_id = PIN_POLICY.get(pin_state, "mcpgw.tool_unverified")
+                reason = {
+                    "drifted": "tool definition changed since approval; re-approval required",
+                    "unpinned": "tool is not in the approved inventory",
+                }.get(pin_state, "tool definition could not be verified against its pin")
+                finish("deny", policy_id=policy_id, error_code="forbidden")
+                raise MCPError(
+                    ERR_FORBIDDEN,
+                    f"Denied by policy {policy_id}: {reason}",
+                    data={"policy_id": policy_id, "reason": reason, "request_id": rid},
+                )
 
         decision: Decision = await deps.pdp.decide(
             _policy_input(

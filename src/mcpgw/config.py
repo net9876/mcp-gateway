@@ -52,11 +52,26 @@ class Settings(BaseSettings):
 
     # --- Registry, policy, audit ----------------------------------------------------------
     registry_dir: Path = Path("registry")
+    database_url: str | None = Field(
+        default=None,
+        description="Registry database, e.g. postgresql+asyncpg://user@host/db. "
+        "Unset = file registry only (M1 mode).",
+    )
+    apply_on_start: bool = Field(
+        default=True,
+        description="With a database: migrate and apply registry/ at start-up (DEC-08 rebuild).",
+    )
+    registry_refresh_seconds: float = Field(
+        default=10.0, description="How often replicas poll the registry generation (REG-010)."
+    )
     opa_url: str = "http://localhost:8181"
     opa_timeout_seconds: float = 2.0
     governance_namespace: str = "io.github.net9876.mcpgw/gateway"
     tool_separator: str = "."
     tools_cache_seconds: float = 60.0
+    drift_check_seconds: float = Field(
+        default=300.0, description="Re-list pinned servers this often to detect drift (0 = off)."
+    )
     upstream_timeout_seconds: float = 30.0
 
     @cached_property

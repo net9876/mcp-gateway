@@ -1,0 +1,70 @@
+"""Build the data plane's in-memory ``Registry`` from the database (REG-010)."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer
+from mcpgw.store import models as m
+
+
+async def generation(session: AsyncSession) -> int:
+    state = await session.get(m.RegistryState, 1)
+    return state.generation if state else 0
+
+
+async def load_registry_from_db(
+    session: AsyncSession, env: Mapping[str, str] | None = None
+) -> Registry:
+    """Servers that are not retired, and agents whose client ID is configured here."""
+    env = os.environ if env is None else env
+    active = await session.execute(
+        select(m.Suspension.kind, m.Suspension.target).where(m.Suspension.lifted_at.is_(None))
+    )
+    reg = Registry(suspensions=frozenset((k, t) for k, t in active.all()))
+    servers = await session.scalars(
+        select(m.Server)
+        .where(m.Server.lifecycle != "retired")
+        .options(selectinload(m.Server.endpoints))
+        .order_by(m.Server.alias)
+    )
+    for row in servers:
+        http = [e for e in row.endpoints if e.transport == "streamable-http"]
+        if not http:
+            continue
+        reg.servers[row.alias] = UpstreamServer(
+            alias=row.alias,
+            url=http[0].url,
+            # A suspended server is also "suspended" for the policy engine (defence in depth).
+            state="suspended" if reg.suspended("server", row.alias) else row.lifecycle,  # type: ignore[arg-type]
+            tier=row.tier,
+            hosting=row.hosting,
+            allowed_hosts=tuple(row.egress_hosts),
+            destructive_tools=frozenset(row.destructive_tools),
+            test_agents=frozenset(row.test_agents),
+            description=row.description,
+            name=row.name,
+            version=row.version,
+            private_network=row.private_network,
+            pinned_tools=dict(row.pinned_tools) if row.pinned_tools is not None else None,
+        )
+    agents = await session.scalars(
+        select(m.Agent).options(selectinload(m.Agent.grants)).order_by(m.Agent.name)
+    )
+    for a in agents:
+        client_id = a.client_id or (env.get(a.client_id_env) if a.client_id_env else None)
+        if not client_id:
+            continue
+        reg.agents_by_client_id[client_id] = Agent(
+            name=a.name,
+            client_id=client_id,
+            owner=a.owner,
+            purpose=a.purpose,
+            grants=tuple(Grant(g.server_alias, g.allow_destructive) for g in a.grants),
+        )
+    return reg

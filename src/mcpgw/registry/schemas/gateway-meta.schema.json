@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/net9876/mcp-gateway/schemas/gateway-meta.schema.json",
+  "title": "MCP Gateway governance block",
+  "description": "Value of _meta[<governance namespace>] in a server manifest (onboarding procedure 7.1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "alias",
+    "lifecycle",
+    "tier",
+    "hosting",
+    "owner_team",
+    "egress_hosts"
+  ],
+  "properties": {
+    "alias": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+      "description": "Namespace prefix of the server's tools at the gateway (alias.tool)."
+    },
+    "lifecycle": {
+      "enum": [
+        "draft",
+        "sandbox",
+        "pending-approval",
+        "approved",
+        "deprecated",
+        "retired"
+      ],
+      "description": "Desired lifecycle state from Git (LIFE-001). 'suspended' is runtime-only (kill switch)."
+    },
+    "tier": {
+      "enum": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ]
+    },
+    "hosting": {
+      "enum": [
+        "internal",
+        "third-party-remote",
+        "packaged-run-by-us"
+      ]
+    },
+    "owner_team": {
+      "type": "string",
+      "minLength": 1
+    },
+    "owner_contacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "business_sponsor": {
+      "type": "string"
+    },
+    "data_classification": {
+      "enum": [
+        "public",
+        "internal",
+        "confidential",
+        "restricted"
+      ]
+    },
+    "protocol_versions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+      }
+    },
+    "egress_hosts": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Exact hosts the gateway may reach for this server (SEC-003, REG-011)."
+    },
+    "private_network": {
+      "type": "boolean",
+      "default": false,
+      "description": "Allow private and loopback addresses for this server. Not allowed for third-party-remote. Link-local and cloud metadata addresses stay blocked."
+    },
+    "destructive_tools": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "test_agents": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "terms_url": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "pinned_tools": {
+      "type": "object",
+      "description": "Approved tool definition hashes, tool name -> SHA-256 of the canonical definition (LIFE-002). Produced by 'mcpgw probe --pins'. Required for approved/deprecated third-party servers (REG-011).",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    }
+  }
+}

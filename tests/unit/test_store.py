@@ -1,0 +1,215 @@
+"""Registry database: migrations, idempotent apply, lifecycle rules, admin audit.
+
+Runs on SQLite by default; CI also runs it on PostgreSQL via MCPGW_TEST_DATABASE_URL.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from mcpgw.cli import main
+from mcpgw.registry.static import load_registry
+from mcpgw.store import models as m
+from mcpgw.store.apply import ApplyError, apply_all
+from mcpgw.store.db import make_engine, sessionmaker, transaction, upgrade
+from mcpgw.store.read import generation, load_registry_from_db
+
+pytestmark = pytest.mark.anyio
+ROOT = Path(__file__).resolve().parents[2]
+ENV = {"MCPGW_AGENT_SAMPLE_LAB_CLIENT_ID": "a", "MCPGW_AGENT_NOACCESS_LAB_CLIENT_ID": "b"}
+
+
+def _url(tmp_path: Path) -> str:
+    return os.environ.get("MCPGW_TEST_DATABASE_URL") or f"sqlite+aiosqlite:///{tmp_path / 'reg.db'}"
+
+
+async def _reset(engine: AsyncEngine) -> None:
+    async with engine.begin() as conn:
+        await conn.run_sync(m.Base.metadata.drop_all)
+        await conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
+
+@pytest.fixture
+async def db(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = make_engine(_url(tmp_path))
+    await _reset(engine)
+    await upgrade(engine)
+    yield sessionmaker(engine)
+    await engine.dispose()
+
+
+@pytest.fixture
+def registry_copy(tmp_path: Path) -> Path:
+    dst = tmp_path / "registry"
+    shutil.copytree(ROOT / "registry", dst)
+    return dst
+
+
+def edit(path: Path, fn: Any) -> None:
+    doc = yaml.safe_load(path.read_text())
+    fn(doc)
+    path.write_text(yaml.safe_dump(doc))
+
+
+def gov(doc: dict[str, Any]) -> dict[str, Any]:
+    return doc["_meta"]["io.github.net9876.mcpgw/gateway"]
+
+
+async def apply(db: async_sessionmaker[AsyncSession], root: Path, actor: str = "test") -> list[str]:
+    async with transaction(db) as s:
+        return (await apply_all(s, root, actor=actor)).changes
+
+
+async def count(db: async_sessionmaker[AsyncSession], model: type[m.Base]) -> int:
+    async with db() as s:
+        return int(await s.scalar(select(func.count()).select_from(model)) or 0)
+
+
+async def test_migrations_match_models(tmp_path: Path) -> None:
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    engine = make_engine(_url(tmp_path))
+    await _reset(engine)
+    await upgrade(engine)
+    async with engine.connect() as conn:
+        diff = await conn.run_sync(
+            lambda c: compare_metadata(MigrationContext.configure(c), m.Base.metadata)
+        )
+    await engine.dispose()
+    assert diff == []
+
+
+@pytest.mark.req("REG-001")
+async def test_apply_twice_is_a_noop(db: async_sessionmaker[AsyncSession]) -> None:
+    first = await apply(db, ROOT / "registry")
+    assert "server mslearn: created (approved)" in first
+    audits, gen = await count(db, m.AdminAudit), await _gen(db)
+    assert await apply(db, ROOT / "registry") == []
+    assert await count(db, m.AdminAudit) == audits
+    assert await _gen(db) == gen == 1
+
+
+async def _gen(db: async_sessionmaker[AsyncSession]) -> int:
+    async with db() as s:
+        return await generation(s)
+
+
+@pytest.mark.req("AUD-002")
+async def test_update_is_audited_with_before_and_after(
+    db: async_sessionmaker[AsyncSession], registry_copy: Path
+) -> None:
+    await apply(db, registry_copy, actor="git:abc")
+    edit(registry_copy / "servers" / "mslearn.yaml", lambda d: d.update(description="Changed."))
+    assert await apply(db, registry_copy, actor="git:def") == ["server mslearn: updated"]
+    async with db() as s:
+        row = (
+            await s.scalars(select(m.AdminAudit).where(m.AdminAudit.action == "server.update"))
+        ).one()
+        versions = await s.scalar(select(func.count()).select_from(m.ServerVersion))
+    assert row.actor == "git:def" and row.target == "mslearn"
+    assert row.before is not None and row.after is not None
+    assert row.before["manifest_hash"] != row.after["manifest_hash"]
+    assert versions == 3  # mslearn x2, everything x1
+
+
+@pytest.mark.req("LIFE-001")
+async def test_lifecycle_transitions_enforced_and_atomic(
+    db: async_sessionmaker[AsyncSession], registry_copy: Path
+) -> None:
+    await apply(db, registry_copy)
+    learn = registry_copy / "servers" / "mslearn.yaml"
+    edit(learn, lambda d: gov(d).update(lifecycle="draft", tier="T2"))
+    audits = await count(db, m.AdminAudit)
+    with pytest.raises(ApplyError, match="approved -> draft is not allowed"):
+        await apply(db, registry_copy)
+    async with db() as s:
+        row = (await s.scalars(select(m.Server).where(m.Server.alias == "mslearn"))).one()
+    assert (row.lifecycle, row.tier) == ("approved", "T3")  # nothing applied
+    assert await count(db, m.AdminAudit) == audits
+
+    edit(learn, lambda d: gov(d).update(lifecycle="deprecated", tier="T3"))
+    assert await apply(db, registry_copy) == ["server mslearn: approved -> deprecated"]
+    async with db() as s:
+        actions = (await s.scalars(select(m.AdminAudit.action))).all()
+    assert "server.lifecycle" in actions
+
+
+@pytest.mark.req("LIFE-001")
+async def test_removed_manifests_retire_server_and_delete_agent(
+    db: async_sessionmaker[AsyncSession], registry_copy: Path
+) -> None:
+    await apply(db, registry_copy)
+    (registry_copy / "servers" / "everything.yaml").unlink()
+    edit(
+        registry_copy / "agents" / "agent-sample-lab.yaml",
+        lambda d: d.update(grants=[{"server": "mslearn"}]),
+    )
+    (registry_copy / "agents" / "agent-noaccess-lab.yaml").unlink()
+    changes = await apply(db, registry_copy)
+    assert set(changes) == {
+        "server everything: retired (manifest removed)",
+        "agent agent-sample-lab: updated",
+        "agent agent-noaccess-lab: deleted (manifest removed)",
+    }
+    async with db() as s:
+        reg = await load_registry_from_db(s, ENV)
+    assert set(reg.servers) == {"mslearn"}
+    assert [g.server for g in reg.agents_by_client_id["a"].grants] == ["mslearn"]
+
+
+@pytest.mark.req("REG-010")
+async def test_db_registry_matches_file_registry(db: async_sessionmaker[AsyncSession]) -> None:
+    await apply(db, ROOT / "registry")
+    async with db() as s:
+        from_db = await load_registry_from_db(s, ENV)
+    from_files = load_registry(ROOT / "registry", ENV)
+    assert from_db.servers == from_files.servers
+    assert from_db.to_policy_data() == from_files.to_policy_data()
+
+
+def test_cli_upgrade_and_apply(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    if os.environ.get("MCPGW_TEST_DATABASE_URL"):
+        pytest.skip("CLI path is covered on SQLite")
+    url = f"sqlite+aiosqlite:///{tmp_path / 'cli.db'}"
+    assert main(["db", "upgrade", "--database-url", url]) == 0
+    args = [
+        "manifest",
+        "apply",
+        "--all",
+        "--database-url",
+        url,
+        "--registry-dir",
+        str(ROOT / "registry"),
+    ]
+    assert main([*args, "--dry-run"]) == 0
+    assert "dry run" in capsys.readouterr().out
+    assert main(args) == 0
+    assert "server mslearn: created" in capsys.readouterr().out
+    assert main(args) == 0
+    assert "ok: no changes" in capsys.readouterr().out
+
+
+@pytest.mark.req("REG-010")
+async def test_bootstrap_migrates_and_rebuilds_from_git(tmp_path: Path) -> None:
+    """DEC-08: an empty database is rebuilt from registry/ at start-up, then a no-op."""
+    from mcpgw.store.sync import bootstrap
+
+    engine = make_engine(_url(tmp_path))
+    await _reset(engine)
+    first = await bootstrap(engine, ROOT / "registry", namespace="io.github.net9876.mcpgw/gateway")
+    again = await bootstrap(engine, ROOT / "registry", namespace="io.github.net9876.mcpgw/gateway")
+    async with sessionmaker(engine)() as s:
+        reg = await load_registry_from_db(s, ENV)
+    await engine.dispose()
+    assert first.changed and not again.changed
+    assert set(reg.servers) == {"mslearn", "everything"}
