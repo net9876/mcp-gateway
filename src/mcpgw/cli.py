@@ -69,6 +69,64 @@ def _manifest_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _database_url(args: argparse.Namespace) -> str:
+    import os
+
+    url = args.database_url or os.environ.get("MCPGW_DATABASE_URL")
+    if not url:
+        raise SystemExit("set MCPGW_DATABASE_URL or pass --database-url")
+    return str(url)
+
+
+def _db_upgrade(args: argparse.Namespace) -> int:
+    import anyio
+
+    from mcpgw.store.db import make_engine, upgrade
+
+    async def run() -> None:
+        engine = make_engine(_database_url(args))
+        try:
+            await upgrade(engine)
+        finally:
+            await engine.dispose()
+
+    anyio.run(run)
+    print("ok: database at head")
+    return 0
+
+
+def _manifest_apply(args: argparse.Namespace) -> int:
+    import anyio
+
+    from mcpgw.registry.static import RegistryError
+    from mcpgw.store.apply import ApplyError, apply_all
+    from mcpgw.store.db import make_engine, sessionmaker, transaction
+
+    async def run() -> list[str]:
+        engine = make_engine(_database_url(args))
+        try:
+            async with transaction(sessionmaker(engine)) as session:
+                result = await apply_all(
+                    session, Path(args.registry_dir), actor=args.actor, namespace=_namespace()
+                )
+                if args.dry_run:
+                    await session.rollback()
+                return result.changes
+        finally:
+            await engine.dispose()
+
+    try:
+        changes = anyio.run(run)
+    except (ApplyError, RegistryError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    for line in changes:
+        print(line)
+    suffix = " (dry run, nothing written)" if args.dry_run else ""
+    print(f"ok: {len(changes)} change(s){suffix}" if changes else "ok: no changes")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mcpgw")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -81,6 +139,18 @@ def main(argv: list[str] | None = None) -> int:
     p_mv.add_argument("files", nargs="*", help="manifest files to report on individually")
     p_mv.add_argument("--registry-dir", default="registry")
     p_mv.set_defaults(func=_manifest_validate)
+    p_ma = man.add_parser("apply", help="make the registry database match the manifests")
+    p_ma.add_argument("--all", action="store_true", required=True, help="apply the whole registry")
+    p_ma.add_argument("--registry-dir", default="registry")
+    p_ma.add_argument("--database-url", default=None)
+    p_ma.add_argument("--actor", default="cli", help="recorded in the admin audit (AUD-002)")
+    p_ma.add_argument("--dry-run", action="store_true")
+    p_ma.set_defaults(func=_manifest_apply)
+    p_db = sub.add_parser("db", help="registry database")
+    dbs = p_db.add_subparsers(dest="db_cmd", required=True)
+    p_up = dbs.add_parser("upgrade", help="run migrations to the latest revision")
+    p_up.add_argument("--database-url", default=None)
+    p_up.set_defaults(func=_db_upgrade)
     args = parser.parse_args(argv)
     return int(args.func(args))
 
