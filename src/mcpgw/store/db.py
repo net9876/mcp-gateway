@@ -54,12 +54,14 @@ def _alembic_config(connection: Connection) -> Any:
     return cfg
 
 
-async def upgrade(engine: AsyncEngine, revision: str = "head") -> None:
-    """Run Alembic migrations up to ``revision`` (``mcpgw db upgrade``)."""
+def run_migrations(sync_conn: Connection, revision: str = "head") -> None:
+    """Run Alembic migrations on an open (sync) connection."""
     from alembic import command
 
-    def run(sync_conn: Connection) -> None:
-        command.upgrade(_alembic_config(sync_conn), revision)
+    command.upgrade(_alembic_config(sync_conn), revision)
 
+
+async def upgrade(engine: AsyncEngine, revision: str = "head") -> None:
+    """Run Alembic migrations up to ``revision`` (``mcpgw db upgrade``)."""
     async with engine.begin() as conn:
-        await conn.run_sync(run)
+        await conn.run_sync(run_migrations, revision)

@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mcpgw.admin.api import AdminDeps, admin_routes
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
 from mcpgw.dataplane.egress import TransportFactory
@@ -33,6 +34,9 @@ from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, Jw
 from mcpgw.policy.opa import OpaPdp
 from mcpgw.policy.pdp import PolicyDecisionPoint
 from mcpgw.registry.static import Registry, load_registry
+from mcpgw.store.db import make_engine
+from mcpgw.store.db import sessionmaker as db_sessionmaker
+from mcpgw.store.sync import RegistryHolder, bootstrap
 
 log = logging.getLogger(__name__)
 
@@ -138,7 +142,11 @@ def create_app(
     if not settings.audience:
         raise RuntimeError("MCPGW_AUDIENCE must list the gateway app's client ID / app ID URI")
 
-    reg = registry or load_registry(settings.registry_dir, namespace=settings.governance_namespace)
+    holder = RegistryHolder(
+        registry or load_registry(settings.registry_dir, namespace=settings.governance_namespace)
+    )
+    engine = make_engine(settings.database_url) if settings.database_url else None
+    sessions = db_sessionmaker(engine) if engine else None
     audit_sink = audit or StdoutJsonSink()
     policy = pdp or OpaPdp(settings.opa_url, timeout=settings.opa_timeout_seconds)
     upstreams = UpstreamPool(
@@ -153,13 +161,13 @@ def create_app(
         ),
         issuer=settings.effective_issuer,
         audiences=settings.audience,
-        registry=lambda: reg,
+        registry=lambda: holder.current,
         resource_url=settings.resource_url,
         leeway_seconds=settings.clock_skew_seconds,
         on_failure=_record_failure,
     )
     deps = GatewayDeps(
-        registry=lambda: reg,
+        registry=lambda: holder.current,
         pdp=policy,
         upstreams=upstreams,
         audit=audit_sink,
@@ -188,22 +196,67 @@ def create_app(
         token_verifier=verifier,
     )
 
-    @asynccontextmanager
-    async def lifespan(_: Starlette) -> AsyncIterator[None]:
+    async def push_policy_data(reg: Registry) -> None:
         try:
             await policy.load_data(reg.to_policy_data())
         except Exception as exc:  # PDP may start later; decisions fail closed until it does
-            log.warning("could not push registry data to PDP at startup: %s", type(exc).__name__)
+            log.warning("could not push registry data to PDP: %s", type(exc).__name__)
+
+    async def on_registry_change(reg: Registry) -> None:
+        upstreams.invalidate()
+        await push_policy_data(reg)
+
+    async def refresh() -> bool:
+        assert sessions is not None
+        return await holder.refresh(sessions, on_change=on_registry_change)
+
+    async def refresh_loop(interval: float) -> None:
+        while True:
+            await anyio.sleep(interval)
+            # Shielded: shutdown cancels the sleep, never a half-finished database call
+            # (a cancelled driver call can leave a pooled connection that dispose() waits on).
+            with anyio.CancelScope(shield=True), anyio.move_on_after(max(interval, 5.0) * 3):
+                try:
+                    await refresh()
+                except Exception as exc:  # keep serving the last good registry
+                    log.warning("registry refresh failed: %s", type(exc).__name__)
+
+    routes: list[Route | Mount] = [Route("/healthz", healthz)]
+    if sessions is not None:
+        routes += admin_routes(
+            AdminDeps(
+                sessions=sessions,
+                verifier=verifier,
+                registry=lambda: holder.current,
+                audit=audit_sink,
+                registry_dir=settings.registry_dir,
+                namespace=settings.governance_namespace,
+                refresh=refresh,
+            )
+        )
+    routes.append(Mount("/", app=mcp_app))
+
+    @asynccontextmanager
+    async def lifespan(_: Starlette) -> AsyncIterator[None]:
+        if engine is not None:
+            if settings.apply_on_start:
+                await bootstrap(
+                    engine, settings.registry_dir, namespace=settings.governance_namespace
+                )
+            await refresh()  # serve the database registry from the first request
+        else:
+            await push_policy_data(holder.current)
         async with server.session_manager.run(), anyio.create_task_group() as tg:
             if settings.drift_check_seconds > 0:
                 tg.start_soon(_drift_loop, deps, settings.drift_check_seconds)
+            if engine is not None and settings.registry_refresh_seconds > 0:
+                tg.start_soon(refresh_loop, settings.registry_refresh_seconds)
             yield
             tg.cancel_scope.cancel()
         await upstreams.aclose()
+        if engine is not None:
+            await engine.dispose()
 
-    app = Starlette(
-        routes=[Route("/healthz", healthz), Mount("/", app=mcp_app)],
-        lifespan=lifespan,
-    )
+    app = Starlette(routes=routes, lifespan=lifespan)
     app.add_middleware(AuthAuditMiddleware, audit=audit_sink)
     return app

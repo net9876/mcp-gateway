@@ -184,6 +184,40 @@ def _probe(args: argparse.Namespace) -> int:
     return anyio.run(run)
 
 
+def _kill_switch(args: argparse.Namespace) -> int:
+    """suspend / reinstate / suspensions: write the database; replicas follow within 60 s."""
+    import json
+
+    import anyio
+
+    from mcpgw.store import admin
+    from mcpgw.store.db import make_engine, sessionmaker, transaction
+
+    async def run() -> object:
+        engine = make_engine(_database_url(args))
+        try:
+            async with transaction(sessionmaker(engine)) as s:
+                if args.cmd == "suspend":
+                    return admin.view(
+                        await admin.suspend(
+                            s, args.kind, args.target, reason=args.reason, actor=args.actor
+                        )
+                    )
+                if args.cmd == "reinstate":
+                    return admin.view(await admin.lift(s, args.id, actor=args.actor))
+                return [admin.view(r) for r in await admin.active(s)]
+        finally:
+            await engine.dispose()
+
+    try:
+        out = anyio.run(run)
+    except admin.AdminError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mcpgw")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -214,6 +248,21 @@ def main(argv: list[str] | None = None) -> int:
     p_pr.add_argument("--actor", default="cli")
     p_pr.add_argument("--timeout", type=float, default=30.0)
     p_pr.set_defaults(func=_probe)
+    p_su = sub.add_parser("suspend", help="kill switch: suspend a server, tool or agent")
+    p_su.add_argument("kind", choices=["server", "tool", "agent"])
+    p_su.add_argument("target", help="server alias, '<alias>.<tool>' or agent name")
+    p_su.add_argument("--reason", required=True)
+    p_su.add_argument("--actor", default="cli")
+    p_su.add_argument("--database-url", default=None)
+    p_su.set_defaults(func=_kill_switch)
+    p_re = sub.add_parser("reinstate", help="lift a suspension by id")
+    p_re.add_argument("id", type=int)
+    p_re.add_argument("--actor", default="cli")
+    p_re.add_argument("--database-url", default=None)
+    p_re.set_defaults(func=_kill_switch)
+    p_ls = sub.add_parser("suspensions", help="list active suspensions")
+    p_ls.add_argument("--database-url", default=None)
+    p_ls.set_defaults(func=_kill_switch)
     p_db = sub.add_parser("db", help="registry database")
     dbs = p_db.add_subparsers(dest="db_cmd", required=True)
     p_up = dbs.add_parser("upgrade", help="run migrations to the latest revision")

@@ -23,7 +23,10 @@ async def load_registry_from_db(
 ) -> Registry:
     """Servers that are not retired, and agents whose client ID is configured here."""
     env = os.environ if env is None else env
-    reg = Registry()
+    active = await session.execute(
+        select(m.Suspension.kind, m.Suspension.target).where(m.Suspension.lifted_at.is_(None))
+    )
+    reg = Registry(suspensions=frozenset((k, t) for k, t in active.all()))
     servers = await session.scalars(
         select(m.Server)
         .where(m.Server.lifecycle != "retired")
@@ -37,7 +40,8 @@ async def load_registry_from_db(
         reg.servers[row.alias] = UpstreamServer(
             alias=row.alias,
             url=http[0].url,
-            state=row.lifecycle,  # type: ignore[arg-type]
+            # A suspended server is also "suspended" for the policy engine (defence in depth).
+            state="suspended" if reg.suspended("server", row.alias) else row.lifecycle,  # type: ignore[arg-type]
             tier=row.tier,
             hosting=row.hosting,
             allowed_hosts=tuple(row.egress_hosts),

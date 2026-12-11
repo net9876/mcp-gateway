@@ -76,6 +76,12 @@ class Agent:
 class Registry:
     servers: dict[str, UpstreamServer] = field(default_factory=dict[str, UpstreamServer])
     agents_by_client_id: dict[str, Agent] = field(default_factory=dict[str, Agent])
+    # Active kill-switch entries (LIFE-003): ("server", alias), ("tool", "alias.tool"),
+    # ("agent", name). Only the database-backed registry has any.
+    suspensions: frozenset[tuple[str, str]] = frozenset()
+
+    def suspended(self, kind: str, target: str) -> bool:
+        return (kind, target) in self.suspensions
 
     def agent_for(self, client_id: str) -> Agent | None:
         return self.agents_by_client_id.get(client_id)

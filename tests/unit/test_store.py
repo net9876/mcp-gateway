@@ -197,3 +197,19 @@ def test_cli_upgrade_and_apply(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert "server mslearn: created" in capsys.readouterr().out
     assert main(args) == 0
     assert "ok: no changes" in capsys.readouterr().out
+
+
+@pytest.mark.req("REG-010")
+async def test_bootstrap_migrates_and_rebuilds_from_git(tmp_path: Path) -> None:
+    """DEC-08: an empty database is rebuilt from registry/ at start-up, then a no-op."""
+    from mcpgw.store.sync import bootstrap
+
+    engine = make_engine(_url(tmp_path))
+    await _reset(engine)
+    first = await bootstrap(engine, ROOT / "registry", namespace="io.github.net9876.mcpgw/gateway")
+    again = await bootstrap(engine, ROOT / "registry", namespace="io.github.net9876.mcpgw/gateway")
+    async with sessionmaker(engine)() as s:
+        reg = await load_registry_from_db(s, ENV)
+    await engine.dispose()
+    assert first.changed and not again.changed
+    assert set(reg.servers) == {"mslearn", "everything"}

@@ -48,6 +48,7 @@ class GatewayDeps:
     drift_reported: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
 
 
+SUSPENDED = "mcpgw.suspended"
 PIN_POLICY = {"drifted": "mcpgw.tool_drift", "unpinned": "mcpgw.tool_not_pinned"}
 
 
@@ -173,6 +174,24 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 )
             )
             raise MCPError(ERR_UNAUTHENTICATED, "Unauthenticated")
+        if deps.registry().suspended("agent", principal.agent.name):
+            deps.audit.emit(
+                AuditEvent(
+                    method=method,
+                    decision="deny",
+                    request_id=_request_id(ctx),
+                    trace_id=_trace_id(ctx),
+                    agent_id=principal.client_id,
+                    agent_name=principal.agent.name,
+                    policy_id=SUSPENDED,
+                    error_code="forbidden",
+                )
+            )
+            raise MCPError(
+                ERR_FORBIDDEN,
+                f"Denied by policy {SUSPENDED}: agent is suspended",
+                data={"policy_id": SUSPENDED, "reason": "agent is suspended"},
+            )
         return principal
 
     def stamp(tool: types.Tool, server: UpstreamServer, exposed: str) -> types.Tool:
@@ -195,7 +214,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         candidates: list[tuple[UpstreamServer, types.Tool]] = []
         upstream_errors: dict[str, str] = {}
         for server in reg.servers.values():
-            if server.state == "retired":
+            if server.state == "retired" or reg.suspended("server", server.alias):
                 continue
             try:
                 tools = await deps.upstreams.list_tools(server)
@@ -203,7 +222,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 log.warning("upstream %s tools/list failed: %s", server.alias, type(exc).__name__)
                 upstream_errors[server.alias] = type(exc).__name__
                 continue
-            candidates.extend((server, t) for t in pinned_tools(deps, server, tools))
+            candidates.extend(
+                (server, t)
+                for t in pinned_tools(deps, server, tools)
+                if not reg.suspended("tool", f"{server.alias}.{t.name}")
+            )
 
         decisions = await deps.pdp.decide_batch(
             [
@@ -271,6 +294,16 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         if server is None or not upstream_tool:
             finish("deny", error_code="unknown_tool", policy_id="gateway.routing")
             raise MCPError(ERR_UNKNOWN_TOOL, f"Unknown tool: {exposed}")
+
+        # LIFE-003 kill switch: checked before anything reaches the upstream or the PDP.
+        if reg.suspended("server", alias) or reg.suspended("tool", f"{alias}.{upstream_tool}"):
+            what = "server" if reg.suspended("server", alias) else "tool"
+            finish("deny", policy_id=SUSPENDED, error_code="forbidden")
+            raise MCPError(
+                ERR_FORBIDDEN,
+                f"Denied by policy {SUSPENDED}: {what} is suspended",
+                data={"policy_id": SUSPENDED, "reason": f"{what} is suspended", "request_id": rid},
+            )
 
         # Look the tool up in the (cached) upstream listing for its annotations; a tool the
         # upstream does not list is still subject to policy, and the upstream decides.

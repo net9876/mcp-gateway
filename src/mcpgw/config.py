@@ -57,6 +57,13 @@ class Settings(BaseSettings):
         description="Registry database, e.g. postgresql+asyncpg://user@host/db. "
         "Unset = file registry only (M1 mode).",
     )
+    apply_on_start: bool = Field(
+        default=True,
+        description="With a database: migrate and apply registry/ at start-up (DEC-08 rebuild).",
+    )
+    registry_refresh_seconds: float = Field(
+        default=10.0, description="How often replicas poll the registry generation (REG-010)."
+    )
     opa_url: str = "http://localhost:8181"
     opa_timeout_seconds: float = 2.0
     governance_namespace: str = "io.github.net9876.mcpgw/gateway"
