@@ -27,6 +27,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mcpgw.admin.api import AdminDeps, admin_routes
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
+from mcpgw.credentials.store import SecretCache, secret_store_from
 from mcpgw.dataplane.egress import TransportFactory
 from mcpgw.dataplane.gateway import SCOPE_KEY, GatewayDeps, build_server, check_drift
 from mcpgw.dataplane.limits import GatewayLimits, Rate
@@ -205,6 +206,7 @@ def create_app(
     audit: AuditSink | None = None,
     jwks_fetcher: JwksFetcher | None = None,
     upstream_transport: TransportFactory | None = None,
+    secrets: SecretCache | None = None,
 ) -> Starlette:
     settings = settings or Settings()
     if not settings.tenant_id and not settings.issuer:
@@ -223,6 +225,12 @@ def create_app(
         timeout=settings.upstream_timeout_seconds,
         tools_cache_seconds=settings.tools_cache_seconds,
         transport_factory=upstream_transport,
+        secrets=secrets
+        or secret_store_from(
+            key_vault_url=settings.key_vault_url,
+            azure_client_id=settings.azure_client_id,
+            ttl=settings.secret_cache_seconds,
+        ),
     )
     verifier = EntraTokenVerifier(
         jwks=JwksCache(

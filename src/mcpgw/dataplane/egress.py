@@ -90,8 +90,13 @@ def make_upstream_client(
     private_network: bool = False,
     transport_factory: TransportFactory | None = None,
     resolver: Resolver | None = None,
+    auth: httpx2.Auth | None = None,
+    headers: dict[str, str] | None = None,
 ) -> httpx2.AsyncClient:
     """Create the outbound client for one upstream.
+
+    ``auth`` adds the gateway's own credential; ``headers`` are static upstream headers.
+    Nothing from the agent's request is ever copied here (IDN-003).
 
     With the real network transport (no ``transport_factory``) names are resolved and
     checked before each request. An injected transport (tests, in-process upstreams)
@@ -109,4 +114,6 @@ def make_upstream_client(
         timeout=httpx2.Timeout(timeout, read=max(timeout, 300.0)),
         follow_redirects=False,
         trust_env=False,
+        auth=auth,
+        headers=headers,
     )

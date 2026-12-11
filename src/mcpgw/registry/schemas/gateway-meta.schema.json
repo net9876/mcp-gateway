@@ -165,6 +165,99 @@
           }
         }
       }
+    },
+    "credential": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "description": "The gateway's own credential for this upstream (IDN-003). 'secret' names a secret in the gateway's secret store (Key Vault); the value is never in the manifest.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "bearer",
+            "api-key"
+          ]
+        },
+        "secret": {
+          "type": "string",
+          "pattern": "^[0-9A-Za-z-]{1,127}$"
+        },
+        "header": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,64}$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "bearer"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "secret"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "api-key"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "secret",
+              "header"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "none"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "secret"
+                  ]
+                },
+                {
+                  "required": [
+                    "header"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "upstream_headers": {
+      "type": "object",
+      "maxProperties": 16,
+      "description": "Static, non-secret headers the gateway sends to the upstream (e.g. X-MCP-Readonly).",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9-]{1,64}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 1024
+      }
     }
   }
 }

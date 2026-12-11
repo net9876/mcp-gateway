@@ -73,6 +73,15 @@ class Settings(BaseSettings):
         default=300.0, description="Re-list pinned servers this often to detect drift (0 = off)."
     )
     upstream_timeout_seconds: float = 30.0
+    # --- Upstream credentials (IDN-003) ---------------------------------------------------
+    key_vault_url: str | None = Field(
+        default=None,
+        description="Key Vault for upstream secrets. Unset = MCPGW_SECRET_<NAME> variables.",
+    )
+    azure_client_id: str | None = Field(
+        default=None, description="Client ID of the gateway's user-assigned managed identity."
+    )
+    secret_cache_seconds: float = 300.0
     # --- Limits (POL-005, POL-006); manifests can override per server and tool -----------
     rate_limit_per_agent: str | None = Field(
         default="300/min", description="All requests of one agent, per replica. None = off."
