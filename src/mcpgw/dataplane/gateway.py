@@ -8,12 +8,14 @@ checks), the gateway owns governance.
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+import anyio
 import mcp_types as types
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.context import ServerRequestContext
@@ -22,6 +24,7 @@ from mcp.shared.exceptions import MCPError
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
 from mcpgw.dataplane import pins
+from mcpgw.dataplane.limits import GatewayLimits, RateLimiter, effective, json_depth, json_size
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import Principal, principal_from
 from mcpgw.policy.pdp import Decision, PolicyDecisionPoint
@@ -34,6 +37,12 @@ ERR_FORBIDDEN = -32003
 ERR_UNKNOWN_TOOL = -32602  # INVALID_PARAMS, as the spec uses for unknown tools
 ERR_UPSTREAM = -32002
 ERR_UNAUTHENTICATED = -32001
+ERR_RATE_LIMITED = -32004
+ERR_LIMIT = -32005  # payload size / depth limits (POL-006)
+
+# Tool names clients can rely on (MCP tool-name guidance: 1-128 of A-Z a-z 0-9 _ - .).
+TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+SCOPE_KEY = "mcpgw.server"  # ASGI scope key set for /servers/{alias}/mcp
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,9 +55,46 @@ class GatewayDeps:
     governance_namespace: str = "io.github.net9876.mcpgw/gateway"
     # (server, tool, live hash) already reported as drifted by this process.
     drift_reported: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
+    limits: GatewayLimits = field(default_factory=GatewayLimits)
+    limiter: RateLimiter = field(default_factory=RateLimiter)
+    # (server, exposed name, problem) already reported as a collision by this process.
+    collisions_reported: set[tuple[str, str, str]] = field(
+        default_factory=set[tuple[str, str, str]]
+    )
 
 
 SUSPENDED = "mcpgw.suspended"
+RATE_LIMITED = "mcpgw.rate_limited"
+COLLISION = "mcpgw.tool_collision"
+
+
+def endpoint_scope(ctx: ServerRequestContext[Any]) -> str | None:
+    """The server alias of a per-server endpoint, or None on the aggregated /mcp."""
+    request = ctx.request
+    scope = getattr(request, "scope", None)
+    return scope.get(SCOPE_KEY) if isinstance(scope, dict) else None  # type: ignore[union-attr]
+
+
+def report_collision(deps: GatewayDeps, server: str, name: str, problem: str) -> None:
+    """SEC-006: audit each name problem once per process; the tool is not served."""
+    key = (server, name, problem)
+    if key in deps.collisions_reported:
+        return
+    deps.collisions_reported.add(key)
+    log.warning("tool %r of server %s not served: %s", name, server, problem)
+    deps.audit.emit(
+        AuditEvent(
+            method="registry/collision",
+            decision="deny",
+            request_id=str(uuid.uuid4()),
+            server=server,
+            tool=name,
+            policy_id=COLLISION,
+            detail={"problem": problem},
+        )
+    )
+
+
 PIN_POLICY = {"drifted": "mcpgw.tool_drift", "unpinned": "mcpgw.tool_not_pinned"}
 
 
@@ -192,7 +238,46 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 f"Denied by policy {SUSPENDED}: agent is suspended",
                 data={"policy_id": SUSPENDED, "reason": "agent is suspended"},
             )
+        limited = deps.limiter.check([(("agent", principal.agent.name), deps.limits.agent_rate)])
+        if limited is not None:
+            rate_limited(method, ctx, principal, limited, server=None, tool=None)
         return principal
+
+    def rate_limited(
+        method: str,
+        ctx: ServerRequestContext[Any],
+        principal: Principal,
+        limited: tuple[str, float],
+        *,
+        server: str | None,
+        tool: str | None,
+    ) -> None:
+        key, retry_after = limited
+        deps.audit.emit(
+            AuditEvent(
+                method=method,
+                decision="deny",
+                request_id=_request_id(ctx),
+                trace_id=_trace_id(ctx),
+                agent_id=principal.client_id,
+                agent_name=principal.agent.name,
+                server=server,
+                tool=tool,
+                policy_id=RATE_LIMITED,
+                error_code="rate_limited",
+                detail={"limit": key, "retry_after_seconds": retry_after},
+            )
+        )
+        raise MCPError(
+            ERR_RATE_LIMITED,
+            f"Rate limit exceeded ({key}); retry after {retry_after}s",
+            data={
+                "policy_id": RATE_LIMITED,
+                "limit": key,
+                "retry_after_seconds": retry_after,
+                "request_id": _request_id(ctx),
+            },
+        )
 
     def stamp(tool: types.Tool, server: UpstreamServer, exposed: str) -> types.Tool:
         meta = dict(tool.meta or {})
@@ -211,10 +296,19 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         principal = require_principal("tools/list", ctx)
         rid = _request_id(ctx)
         reg = deps.registry()
+        scoped = endpoint_scope(ctx)
+        servers = (
+            ([reg.servers[scoped]] if scoped in reg.servers else [])
+            if scoped is not None
+            else list(reg.servers.values())
+        )
         candidates: list[tuple[UpstreamServer, types.Tool]] = []
         upstream_errors: dict[str, str] = {}
-        for server in reg.servers.values():
+        for server in servers:
             if server.state == "retired" or reg.suspended("server", server.alias):
+                continue
+            if scoped is None and sep in server.alias:
+                report_collision(deps, server.alias, server.alias, "alias contains the separator")
                 continue
             try:
                 tools = await deps.upstreams.list_tools(server)
@@ -236,11 +330,23 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 for s, t in candidates
             ]
         )
-        visible = [
-            stamp(t, s, f"{s.alias}{sep}{t.name}")
+        allowed = [
+            (s, t, t.name if scoped is not None else f"{s.alias}{sep}{t.name}")
             for (s, t), d in zip(candidates, decisions, strict=True)
             if d.allow
         ]
+        # SEC-006: never serve two tools under one name, nor a name clients may mangle.
+        seen: dict[str, int] = {}
+        for _, _, name in allowed:
+            seen[name] = seen.get(name, 0) + 1
+        visible: list[types.Tool] = []
+        for s, t, name in allowed:
+            if seen[name] > 1:
+                report_collision(deps, s.alias, name, "duplicate tool name")
+            elif not TOOL_NAME.match(name):
+                report_collision(deps, s.alias, name, "invalid tool name")
+            else:
+                visible.append(stamp(t, s, name))
         denied_by = sorted({d.policy_id for d in decisions if not d.allow})
         deps.audit.emit(
             AuditEvent(
@@ -270,7 +376,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         rid = _request_id(ctx)
         reg = deps.registry()
         exposed = params.name
-        alias, _, upstream_tool = exposed.partition(sep)
+        scoped = endpoint_scope(ctx)
+        if scoped is not None:
+            alias, upstream_tool = scoped, exposed
+        else:
+            alias, _, upstream_tool = exposed.partition(sep)
         event = AuditEvent(
             method="tools/call",
             decision="deny",
@@ -290,6 +400,14 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             event.latency_ms = round((time.perf_counter() - started) * 1000, 1)
             deps.audit.emit(event)
 
+        def refuse(code: int, policy_id: str, reason: str, error_code: str = "forbidden") -> None:
+            finish("deny", policy_id=policy_id, error_code=error_code)
+            raise MCPError(
+                code,
+                f"Denied by policy {policy_id}: {reason}",
+                data={"policy_id": policy_id, "reason": reason, "request_id": rid},
+            )
+
         server = reg.servers.get(alias)
         if server is None or not upstream_tool:
             finish("deny", error_code="unknown_tool", policy_id="gateway.routing")
@@ -305,16 +423,56 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 data={"policy_id": SUSPENDED, "reason": f"{what} is suspended", "request_id": rid},
             )
 
+        # POL-005: per agent and server, then per tool (manifest overrides gateway defaults).
+        server_rate, tool_limits = effective(
+            server.limits,
+            upstream_tool,
+            timeout_seconds=deps.limits.timeout_seconds,
+            max_request_bytes=deps.limits.max_request_bytes,
+            max_response_bytes=deps.limits.max_response_bytes,
+        )
+        agent = principal.agent.name
+        limited = deps.limiter.check(
+            [
+                (("agent", agent, "server", alias), server_rate or deps.limits.agent_server_rate),
+                (("agent", agent, "tool", alias, upstream_tool), tool_limits.rate_per_agent),
+            ]
+        )
+        if limited is not None:
+            event.decision = "deny"
+            rate_limited("tools/call", ctx, principal, limited, server=alias, tool=upstream_tool)
+
+        # POL-006: argument size and nesting before anything is forwarded.
+        arguments = params.arguments or {}
+        size = json_size(arguments)
+        if size > tool_limits.max_request_bytes:
+            refuse(
+                ERR_LIMIT,
+                "mcpgw.payload_limit",
+                f"arguments are {size} bytes, limit {tool_limits.max_request_bytes}",
+                "payload_too_large",
+            )
+        if json_depth(arguments, deps.limits.max_json_depth) > deps.limits.max_json_depth:
+            refuse(
+                ERR_LIMIT,
+                "mcpgw.payload_limit",
+                f"arguments nest deeper than {deps.limits.max_json_depth} levels",
+                "payload_too_deep",
+            )
+
         # Look the tool up in the (cached) upstream listing for its annotations; a tool the
         # upstream does not list is still subject to policy, and the upstream decides.
         tool_def: types.Tool | None = None
         try:
-            for t in await deps.upstreams.list_tools(server):
-                if t.name == upstream_tool:
-                    tool_def = t
-                    break
+            matches = [
+                t for t in await deps.upstreams.list_tools(server) if t.name == upstream_tool
+            ]
         except Exception:
-            tool_def = None
+            matches = []
+        if len(matches) > 1:  # SEC-006: ambiguous definition, never guess which one
+            report_collision(deps, alias, exposed, "duplicate tool name")
+            refuse(ERR_FORBIDDEN, COLLISION, "the upstream lists this tool name more than once")
+        tool_def = matches[0] if matches else None
 
         # LIFE-002: a pinned server serves only tools whose live definition matches the pin.
         if pins.enforced(server):
@@ -356,7 +514,20 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             )
 
         try:
-            result = await deps.upstreams.call_tool(server, upstream_tool, params.arguments)
+            with anyio.fail_after(tool_limits.timeout_seconds):
+                result = await deps.upstreams.call_tool(server, upstream_tool, params.arguments)
+        except TimeoutError:
+            finish(
+                "error",
+                policy_id=decision.policy_id,
+                upstream_status="timeout",
+                error_code="upstream_timeout",
+            )
+            raise MCPError(
+                ERR_UPSTREAM,
+                f"Upstream server '{alias}' did not answer within {tool_limits.timeout_seconds}s",
+                data={"request_id": rid},
+            ) from None
         except MCPError as exc:
             finish(
                 "error",
@@ -378,6 +549,19 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 ERR_UPSTREAM, f"Upstream server '{alias}' failed", data={"request_id": rid}
             ) from None
 
+        size = json_size(result.model_dump(mode="json", by_alias=True, exclude_none=True))
+        if size > tool_limits.max_response_bytes:
+            finish(
+                "error",
+                policy_id="mcpgw.payload_limit",
+                upstream_status="ok",
+                error_code="response_too_large",
+            )
+            raise MCPError(
+                ERR_LIMIT,
+                f"Tool result is {size} bytes, limit {tool_limits.max_response_bytes}",
+                data={"policy_id": "mcpgw.payload_limit", "request_id": rid},
+            )
         finish(
             "allow",
             policy_id=decision.policy_id,
@@ -389,7 +573,10 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         "mcpgw",
         version="0.1.0",
         title="MCP Gateway",
-        instructions="Governed gateway. Tool names are '<server><sep><tool>'.",
+        instructions=(
+            "Governed gateway. On /mcp tool names are '<server><sep><tool>'; "
+            "on /servers/<server>/mcp they are the server's own names."
+        ),
         on_list_tools=on_list_tools,
         on_call_tool=on_call_tool,
     )

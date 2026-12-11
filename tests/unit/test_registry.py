@@ -182,3 +182,23 @@ def test_approved_third_party_requires_pins() -> None:
     assert problems(sandbox) == []
     bad_hash = manifest(pinned_tools={"t": "not-a-sha256"})
     assert any("pinned_tools" in p for p in problems(bad_hash))
+
+
+@pytest.mark.req("POL-005")
+@pytest.mark.req("POL-006")
+def test_limits_block() -> None:
+    ok = manifest(
+        limits={
+            "rate_per_agent": "60/min",
+            "timeout_seconds": 10,
+            "tools": {"search": {"rate_per_agent": "5/s", "max_response_bytes": 1000}},
+        }
+    )
+    assert problems(ok) == []
+    for bad in (
+        {"rate_per_agent": "60 per minute"},
+        {"timeout_seconds": 0},
+        {"tools": {"t": {"retries": 3}}},
+        {"burst": 5},
+    ):
+        assert problems(manifest(limits=bad)), bad

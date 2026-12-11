@@ -44,6 +44,7 @@ class Server(Base):
     manifest: Mapped[dict[str, Any]]
     manifest_hash: Mapped[str] = mapped_column(String(64))
     pinned_tools: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    limits: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     # Last intake/refresh probe (REG-009)
     probe_at: Mapped[datetime | None] = mapped_column(default=None)
     probe_protocol_version: Mapped[str | None] = mapped_column(String(20), default=None)

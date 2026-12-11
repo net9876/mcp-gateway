@@ -10,6 +10,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+import anyio
 import httpx2
 import jwt
 import mcp_types as types
@@ -184,7 +185,14 @@ def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
     ) -> types.CallToolResult:
         record(ctx)
         calls.append((params.name, params.arguments))
-        query = (params.arguments or {}).get("query", "")
+        args = params.arguments or {}
+        if params.name == "slow":  # not listed: for timeout tests
+            await anyio.sleep(float(args.get("seconds", 1)))
+        if params.name == "big":  # not listed: for response size tests
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text="x" * int(args.get("size", 1)))]
+            )
+        query = args.get("query", "")
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=f"results for {query}")]
         )
@@ -237,12 +245,10 @@ class Harness:
         )
 
     @asynccontextmanager
-    async def client(self, token: str) -> AsyncIterator[Client]:
+    async def client(self, token: str, url: str = GATEWAY_URL) -> AsyncIterator[Client]:
         async with (
             self.http(token) as http,
-            Client(
-                streamable_http_client(GATEWAY_URL, http_client=http), mode="auto", cache=None
-            ) as c,
+            Client(streamable_http_client(url, http_client=http), mode="auto", cache=None) as c,
         ):
             yield c
 
@@ -254,6 +260,7 @@ async def running_gateway(
     registry: Registry | None = None,
     upstream: Upstream | None = None,
     real_network: bool = False,
+    **settings_overrides: Any,
 ) -> AsyncIterator[Harness]:
     audit = MemorySink()
     pdp = FakePdp()
@@ -270,6 +277,7 @@ async def running_gateway(
         allowed_hosts=["gateway.test"],
         tools_cache_seconds=0,
         drift_check_seconds=0,
+        **settings_overrides,
     )
     app = create_app(
         settings,

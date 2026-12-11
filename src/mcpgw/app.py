@@ -28,7 +28,8 @@ from mcpgw.admin.api import AdminDeps, admin_routes
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
 from mcpgw.dataplane.egress import TransportFactory
-from mcpgw.dataplane.gateway import GatewayDeps, build_server, check_drift
+from mcpgw.dataplane.gateway import SCOPE_KEY, GatewayDeps, build_server, check_drift
+from mcpgw.dataplane.limits import GatewayLimits, Rate
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, JwksFetcher
 from mcpgw.policy.opa import OpaPdp
@@ -57,16 +58,84 @@ def _record_failure(f: AuthFailure) -> None:
         holder.failures.append(f)
 
 
+def _is_mcp_path(path: str) -> bool:
+    return path.startswith("/mcp") or path.startswith("/servers/")
+
+
+class ServerScopeMiddleware:
+    """Per-server endpoints: ``/servers/{alias}/mcp`` is served by the same MCP app as
+    ``/mcp``, with the alias in the ASGI scope so handlers see only that server."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = str(scope.get("path", ""))
+        if scope["type"] == "http" and path.startswith("/servers/"):
+            alias, _, rest = path[len("/servers/") :].partition("/")
+            if alias and rest.rstrip("/") == "mcp":
+                scope = {**scope, "path": "/mcp", "raw_path": b"/mcp", SCOPE_KEY: alias}
+            else:
+                response = JSONResponse({"error": "not_found"}, status_code=404)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+class BodyLimitMiddleware:
+    """POL-006: refuse MCP HTTP requests whose body exceeds ``limit`` bytes (413)."""
+
+    def __init__(self, app: ASGIApp, limit: int):
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not _is_mcp_path(str(scope.get("path", ""))):
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope.get("headers", [])).get(b"content-length")
+        if declared is not None and declared.isdigit() and int(declared) > self.limit:
+            await self._too_large(scope, receive, send)
+            return
+        # No (or a false) Content-Length: read and count the body before the app sees it.
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            body += message.get("body", b"")
+            if len(body) > self.limit:
+                await self._too_large(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                break
+        replayed = False
+
+        async def replay() -> Message:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+    async def _too_large(self, scope: Scope, receive: Receive, send: Send) -> None:
+        response = JSONResponse(
+            {"error": "payload_too_large", "limit_bytes": self.limit}, status_code=413
+        )
+        await response(scope, receive, send)
+
+
 class AuthAuditMiddleware:
     """Emits one audit event for every request rejected with 401 (no/invalid token)."""
 
-    def __init__(self, app: ASGIApp, audit: AuditSink, path_prefix: str = "/mcp"):
+    def __init__(self, app: ASGIApp, audit: AuditSink):
         self.app = app
         self.audit = audit
-        self.prefix = path_prefix
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not str(scope.get("path", "")).startswith(self.prefix):
+        if scope["type"] != "http" or not _is_mcp_path(str(scope.get("path", ""))):
             await self.app(scope, receive, send)
             return
         holder = _AuthAttempt()
@@ -88,6 +157,7 @@ class AuthAuditMiddleware:
             self.audit.emit(
                 AuditEvent(
                     method=str(scope.get("method", "")) + " " + str(scope.get("path", "")),
+                    server=scope.get(SCOPE_KEY),
                     decision="deny",
                     agent_id=failure.client_id if failure else None,
                     error_code=failure.code
@@ -173,6 +243,14 @@ def create_app(
         audit=audit_sink,
         separator=settings.tool_separator,
         governance_namespace=settings.governance_namespace,
+        limits=GatewayLimits(
+            agent_rate=_rate(settings.rate_limit_per_agent),
+            agent_server_rate=_rate(settings.rate_limit_per_agent_server),
+            timeout_seconds=settings.upstream_timeout_seconds,
+            max_request_bytes=settings.max_request_bytes,
+            max_response_bytes=settings.max_response_bytes,
+            max_json_depth=settings.max_json_depth,
+        ),
     )
     server = build_server(deps)
 
@@ -258,5 +336,12 @@ def create_app(
             await engine.dispose()
 
     app = Starlette(routes=routes, lifespan=lifespan)
+    # Outermost last: scope rewrite, then body limit, then auth audit around the MCP app.
     app.add_middleware(AuthAuditMiddleware, audit=audit_sink)
+    app.add_middleware(BodyLimitMiddleware, limit=settings.max_http_body_bytes)
+    app.add_middleware(ServerScopeMiddleware)
     return app
+
+
+def _rate(text: str | None) -> Rate | None:
+    return Rate.parse(text) if text else None

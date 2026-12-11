@@ -73,6 +73,17 @@ class Settings(BaseSettings):
         default=300.0, description="Re-list pinned servers this often to detect drift (0 = off)."
     )
     upstream_timeout_seconds: float = 30.0
+    # --- Limits (POL-005, POL-006); manifests can override per server and tool -----------
+    rate_limit_per_agent: str | None = Field(
+        default="300/min", description="All requests of one agent, per replica. None = off."
+    )
+    rate_limit_per_agent_server: str | None = Field(
+        default="120/min", description="tools/call of one agent to one server, per replica."
+    )
+    max_request_bytes: int = 256 * 1024  # tool arguments, canonical JSON
+    max_response_bytes: int = 4 * 1024 * 1024  # tool result, JSON
+    max_json_depth: int = 32
+    max_http_body_bytes: int = 1024 * 1024  # whole HTTP request to /mcp
 
     @cached_property
     def effective_issuer(self) -> str:
