@@ -19,7 +19,13 @@ _meta:
     hosting: third-party-remote
     owner_team: gateway-maintainers
     data_classification: public
-    protocol_versions: ["2025-11-25"]
+    protocol_versions: ["2026-07-28"]   # detected by mcpgw probe, 2026-12-11
     egress_hosts: [learn.microsoft.com]
     destructive_tools: []
     terms_url: https://learn.microsoft.com/en-us/legal/termsofuse
+    # Approved tool definitions (LIFE-002). A change upstream hides the tool until this
+    # block is updated in a reviewed PR. Regenerate with: mcpgw probe mslearn --pins
+    pinned_tools:
+      microsoft_code_sample_search: 2cf9d9378c09c45f3cc1f7a8eb76937c4e42aabcd0aeb50dba8072cf36b0d057
+      microsoft_docs_fetch: cd972cb99eeee36091c51acd9444cfbbc28d94d6960428ebbe7fe7a32fd7f9e9
+      microsoft_docs_search: 8b42bfde20bc61364e808a7700c92c28dc2556d3ab9b99512397fe6adac1f3a7

@@ -27,7 +27,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
 from mcpgw.dataplane.egress import TransportFactory
-from mcpgw.dataplane.gateway import GatewayDeps, build_server
+from mcpgw.dataplane.gateway import GatewayDeps, build_server, check_drift
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, JwksFetcher
 from mcpgw.policy.opa import OpaPdp
@@ -116,6 +116,13 @@ def _jwks_fetcher_for(settings: Settings) -> JwksFetcher:
     return _default_jwks_fetcher(settings.effective_jwks_url)
 
 
+async def _drift_loop(deps: GatewayDeps, interval: float) -> None:
+    """LIFE-002: find changed tool definitions even when no agent is listing tools."""
+    while True:
+        await anyio.sleep(interval)
+        await check_drift(deps)
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -151,16 +158,15 @@ def create_app(
         leeway_seconds=settings.clock_skew_seconds,
         on_failure=_record_failure,
     )
-    server = build_server(
-        GatewayDeps(
-            registry=lambda: reg,
-            pdp=policy,
-            upstreams=upstreams,
-            audit=audit_sink,
-            separator=settings.tool_separator,
-            governance_namespace=settings.governance_namespace,
-        )
+    deps = GatewayDeps(
+        registry=lambda: reg,
+        pdp=policy,
+        upstreams=upstreams,
+        audit=audit_sink,
+        separator=settings.tool_separator,
+        governance_namespace=settings.governance_namespace,
     )
+    server = build_server(deps)
 
     async def healthz(_: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
@@ -188,8 +194,11 @@ def create_app(
             await policy.load_data(reg.to_policy_data())
         except Exception as exc:  # PDP may start later; decisions fail closed until it does
             log.warning("could not push registry data to PDP at startup: %s", type(exc).__name__)
-        async with server.session_manager.run():
+        async with server.session_manager.run(), anyio.create_task_group() as tg:
+            if settings.drift_check_seconds > 0:
+                tg.start_soon(_drift_loop, deps, settings.drift_check_seconds)
             yield
+            tg.cancel_scope.cancel()
         await upstreams.aclose()
 
     app = Starlette(

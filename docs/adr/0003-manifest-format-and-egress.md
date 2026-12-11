@@ -22,3 +22,9 @@ The onboarding procedure (§7.1) defines a manifest as the official MCP Registry
 - A manifest pointing at a metadata endpoint or an undeclared host fails CI (`registry.yml` workflow) and gateway start-up.
 - DNS rebinding window: the check resolves the name and the HTTP transport resolves it again to connect. Closing it means pinning the connection to the checked address with a custom network backend; tracked for M6 hardening. Lab egress should additionally be limited at the network layer (architecture §10.4).
 - Legacy SSE remotes are accepted by the schema but not routed until M5.
+
+## Addendum (M2c): pinned tool definitions live in the manifest
+
+- `pinned_tools` (tool name → SHA-256 of the canonical name, description, input/output schema and annotations) is part of the governance block. Approval of a tool definition is therefore a reviewed Git change, recorded by `manifest apply` with before/after state, and it survives destroy and redeploy (DEC-08) without a separate approval database.
+- Required for `approved` and `deprecated` third-party servers (REG-011); `mcpgw probe <alias> --pins` prints the block.
+- The gateway enforces pins on every `tools/list` and `tools/call` against the live upstream listing; a periodic check (`MCPGW_DRIFT_CHECK_SECONDS`, default 300) re-lists pinned servers so drift is reported without agent traffic. Each drift is reported once per process as a `registry/drift` audit event; `mcpgw probe --database-url …` also records inventory and drift in the database (`tool`, `admin_audit`).

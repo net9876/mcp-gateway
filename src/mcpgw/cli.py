@@ -127,6 +127,63 @@ def _manifest_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def _probe(args: argparse.Namespace) -> int:
+    """Probe upstreams; print protocol revision, tools and the pinned_tools block."""
+    import os
+
+    import anyio
+
+    from mcpgw.dataplane.upstream import UpstreamPool
+    from mcpgw.registry.static import RegistryError, load_registry
+    from mcpgw.store.intake import probe, record
+
+    try:
+        reg = load_registry(Path(args.registry_dir), env={}, namespace=_namespace(), strict=False)
+    except RegistryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    aliases = sorted(reg.servers) if args.all else args.aliases
+    unknown = [a for a in aliases if a not in reg.servers]
+    if unknown or not aliases:
+        print(f"error: unknown or no server alias: {', '.join(unknown) or '-'}", file=sys.stderr)
+        return 1
+    db_url = args.database_url or os.environ.get("MCPGW_DATABASE_URL")
+
+    async def run() -> int:
+        pool = UpstreamPool(timeout=args.timeout, tools_cache_seconds=0)
+        failed = 0
+        try:
+            results = [await probe(pool, reg.servers[a]) for a in aliases]
+        finally:
+            await pool.aclose()
+        for r in results:
+            if r.error:
+                failed += 1
+                print(f"{r.alias}: ERROR {r.error}")
+                continue
+            print(
+                f"{r.alias}: protocol {r.protocol_version}, {len(r.tools)} tools, {r.latency_ms} ms"
+            )
+            if args.pins:
+                print(r.pins_yaml())
+        if db_url:
+            from mcpgw.store.db import make_engine, sessionmaker, transaction
+
+            engine = make_engine(db_url)
+            try:
+                async with transaction(sessionmaker(engine)) as session:
+                    for r in results:
+                        for note in await record(
+                            session, reg.servers[r.alias], r, actor=args.actor
+                        ):
+                            print(f"drift: {note}")
+            finally:
+                await engine.dispose()
+        return 1 if failed else 0
+
+    return anyio.run(run)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mcpgw")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -146,6 +203,17 @@ def main(argv: list[str] | None = None) -> int:
     p_ma.add_argument("--actor", default="cli", help="recorded in the admin audit (AUD-002)")
     p_ma.add_argument("--dry-run", action="store_true")
     p_ma.set_defaults(func=_manifest_apply)
+    p_pr = sub.add_parser("probe", help="intake probe: protocol revision and tool inventory")
+    p_pr.add_argument("aliases", nargs="*")
+    p_pr.add_argument("--all", action="store_true")
+    p_pr.add_argument("--pins", action="store_true", help="print the pinned_tools manifest block")
+    p_pr.add_argument("--registry-dir", default="registry")
+    p_pr.add_argument(
+        "--database-url", default=None, help="record results (else MCPGW_DATABASE_URL)"
+    )
+    p_pr.add_argument("--actor", default="cli")
+    p_pr.add_argument("--timeout", type=float, default=30.0)
+    p_pr.set_defaults(func=_probe)
     p_db = sub.add_parser("db", help="registry database")
     dbs = p_db.add_subparsers(dest="db_cmd", required=True)
     p_up = dbs.add_parser("upgrade", help="run migrations to the latest revision")

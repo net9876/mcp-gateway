@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     governance_namespace: str = "io.github.net9876.mcpgw/gateway"
     tool_separator: str = "."
     tools_cache_seconds: float = 60.0
+    drift_check_seconds: float = Field(
+        default=300.0, description="Re-list pinned servers this often to detect drift (0 = off)."
+    )
     upstream_timeout_seconds: float = 30.0
 
     @cached_property

@@ -25,6 +25,7 @@ def manifest(**gov: Any) -> dict[str, Any]:
         "hosting": "third-party-remote",
         "owner_team": "team-a",
         "egress_hosts": ["x.example"],
+        "pinned_tools": {},
     }
     block.update(gov)
     return {
@@ -169,3 +170,15 @@ def test_cli_manifest_validate(tmp_path: Path, capsys: pytest.CaptureFixture[str
     bad = str(root / "servers" / "x.yaml")
     assert main(["manifest", "validate", "--registry-dir", str(root), bad]) == 1
     assert "metadata endpoint" in capsys.readouterr().err
+
+
+@pytest.mark.req("REG-011")
+def test_approved_third_party_requires_pins() -> None:
+    doc = manifest()
+    del doc["_meta"][NS]["pinned_tools"]
+    assert any("pinned_tools is required" in p for p in problems(doc))
+    sandbox = manifest(lifecycle="sandbox")
+    del sandbox["_meta"][NS]["pinned_tools"]
+    assert problems(sandbox) == []
+    bad_hash = manifest(pinned_tools={"t": "not-a-sha256"})
+    assert any("pinned_tools" in p for p in problems(bad_hash))

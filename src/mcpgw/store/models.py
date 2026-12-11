@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -43,6 +43,13 @@ class Server(Base):
     version: Mapped[str] = mapped_column(String(255))
     manifest: Mapped[dict[str, Any]]
     manifest_hash: Mapped[str] = mapped_column(String(64))
+    pinned_tools: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    # Last intake/refresh probe (REG-009)
+    probe_at: Mapped[datetime | None] = mapped_column(default=None)
+    probe_protocol_version: Mapped[str | None] = mapped_column(String(20), default=None)
+    probe_server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    probe_latency_ms: Mapped[float | None] = mapped_column(Float, default=None)
+    probe_error: Mapped[str | None] = mapped_column(String(255), default=None)
     source: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)

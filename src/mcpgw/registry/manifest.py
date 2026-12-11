@@ -72,7 +72,9 @@ def governance(doc: Mapping[str, Any], namespace: str) -> Mapping[str, Any] | No
     return cast(Mapping[str, Any], block) if isinstance(block, Mapping) else None
 
 
-def validate_server(doc: Mapping[str, Any], *, namespace: str, source: str) -> None:
+def validate_server(
+    doc: Mapping[str, Any], *, namespace: str, source: str, require_pins: bool = True
+) -> None:
     """Raise ManifestError listing every structural and semantic problem."""
     problems = _schema_problems(schema("server-manifest"), doc)
     gov = governance(doc, namespace)
@@ -84,6 +86,16 @@ def validate_server(doc: Mapping[str, Any], *, namespace: str, source: str) -> N
         raise ManifestError(source, problems)
     assert gov is not None
     problems += _egress_problems(doc, gov)
+    if (
+        require_pins
+        and gov["hosting"] == "third-party-remote"
+        and gov["lifecycle"] in ("approved", "deprecated")
+        and "pinned_tools" not in gov
+    ):
+        problems.append(
+            "pinned_tools is required for approved third-party servers (REG-011, LIFE-002); "
+            "generate it with: mcpgw probe <alias> --pins"
+        )
     if problems:
         raise ManifestError(source, problems)
 

@@ -68,6 +68,7 @@ def _server_row(s: UpstreamServer, doc: Mapping[str, Any], source: str) -> dict[
         "version": s.version,
         "manifest": dict(doc),
         "manifest_hash": manifest_hash(doc),
+        "pinned_tools": s.pinned_tools,
         "source": source,
     }
 
@@ -89,6 +90,7 @@ def _server_state(row: m.Server) -> dict[str, Any]:
         "test_agents": list(row.test_agents),
         "version": row.version,
         "manifest_hash": row.manifest_hash,
+        "pinned_tools": row.pinned_tools,
         "endpoints": [[e.transport, e.url] for e in row.endpoints],
     }
 

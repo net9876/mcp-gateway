@@ -53,6 +53,8 @@ class UpstreamServer:
     name: str = ""  # server.json reverse-DNS name
     version: str = ""
     private_network: bool = False
+    # tool name -> approved definition hash; None = the manifest pins nothing (LIFE-002)
+    pinned_tools: dict[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,9 +103,12 @@ def _files(folder: Path) -> list[Path]:
     return sorted(p for p in folder.glob("*") if p.suffix in MANIFEST_SUFFIXES)
 
 
-def load_server(path: Path, *, namespace: str = DEFAULT_NAMESPACE) -> UpstreamServer:
+def load_server(
+    path: Path, *, namespace: str = DEFAULT_NAMESPACE, strict: bool = True
+) -> UpstreamServer:
+    """``strict=False`` skips the pinning rule so an unpinned manifest can be probed."""
     doc = read_document(path)
-    validate_server(doc, namespace=namespace, source=path.name)
+    validate_server(doc, namespace=namespace, source=path.name, require_pins=strict)
     gov = governance(doc, namespace)
     assert gov is not None
     remotes = [r for r in doc["remotes"] if r["type"] == "streamable-http"]
@@ -124,6 +129,7 @@ def load_server(path: Path, *, namespace: str = DEFAULT_NAMESPACE) -> UpstreamSe
         name=str(doc["name"]),
         version=str(doc["version"]),
         private_network=bool(gov.get("private_network", False)),
+        pinned_tools=dict(gov["pinned_tools"]) if "pinned_tools" in gov else None,
     )
 
 
@@ -146,7 +152,11 @@ def _agent_from(doc: Mapping[str, Any], env: Mapping[str, str]) -> tuple[str, Ag
 
 
 def load_registry(
-    root: Path, env: Mapping[str, str] | None = None, *, namespace: str = DEFAULT_NAMESPACE
+    root: Path,
+    env: Mapping[str, str] | None = None,
+    *,
+    namespace: str = DEFAULT_NAMESPACE,
+    strict: bool = True,
 ) -> Registry:
     """Load and cross-check every manifest; raise RegistryError listing all problems.
 
@@ -158,7 +168,7 @@ def load_registry(
     names: dict[str, str] = {}
     for p in _files(root / "servers"):
         try:
-            s = load_server(p, namespace=namespace)
+            s = load_server(p, namespace=namespace, strict=strict)
         except ManifestError as exc:
             problems += [f"{exc.source}: {m}" for m in exc.problems]
             continue
