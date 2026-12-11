@@ -462,7 +462,7 @@ dev = [
 requires-dist = [
     { name = "anyio", specifier = ">=4.16" },
     { name = "httpx2", specifier = ">=2.18" },
-    { name = "jsonschema", specifier = ">=4" },
+    { name = "jsonschema", specifier = ">=4.25" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-settings", specifier = ">=2.16" },
