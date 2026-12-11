@@ -14,7 +14,11 @@ package mcpgw.authz
 
 import rego.v1
 
-registry := object.get(data, ["mcpgw", "registry"], null)
+# Reference only data.mcpgw.registry (not the whole data tree): reading `data` would make
+# every rule, tests included, a dependency of this one (rego_recursion_error).
+default registry := null
+
+registry := data.mcpgw.registry
 
 role_for_action := {
 	"tools/list": {"Mcp.Tools.Read", "Mcp.Tools.Invoke"},
