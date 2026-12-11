@@ -1,0 +1,37 @@
+# Local quick start without Azure: gateway + OPA + server-everything (offline dev tokens).
+#   uv run python scripts/dev_token.py init
+#   docker compose -f docker/compose.yaml up --build
+#   TOKEN=$(uv run python scripts/dev_token.py token dev-agent)
+name: mcpgw
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports: ["8080:8080"]
+    environment:
+      MCPGW_ISSUER: https://dev.mcpgw.invalid/v2.0
+      MCPGW_TENANT_ID: dev
+      MCPGW_JWKS_FILE: /dev-keys/jwks.json
+      MCPGW_AUDIENCE: '["api://mcpgw-dev"]'
+      MCPGW_RESOURCE_URL: http://localhost:8080/mcp
+      MCPGW_ALLOWED_HOSTS: '["localhost:*","127.0.0.1:*","gateway:*"]'
+      MCPGW_OPA_URL: http://opa:8181
+      MCPGW_REGISTRY_DIR: /app/registry-dev
+      MCPGW_AGENT_SAMPLE_LAB_CLIENT_ID: dev-agent
+      MCPGW_AGENT_NOACCESS_LAB_CLIENT_ID: dev-noaccess
+    volumes:
+      - ../.dev:/dev-keys:ro
+      - ../registry:/app/registry-dev:ro
+    depends_on: [opa, everything]
+  opa:
+    image: openpolicyagent/opa:1.23.2
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies/mcpgw"]
+    volumes:
+      - ../policies:/policies:ro
+  everything:
+    # Official MCP test server. Pin by digest before relying on it in CI (brief §6).
+    image: node:22-alpine
+    command: ["npx", "-y", "@modelcontextprotocol/server-everything@2.4.1", "streamableHttp"]
+    environment:
+      PORT: "3001"

@@ -1,0 +1,6 @@
+# Negative-test agent: registered, but holds no app role and no grants.
+name: agent-noaccess-lab
+client_id_env: MCPGW_AGENT_NOACCESS_LAB_CLIENT_ID
+owner: gateway-maintainers
+purpose: Negative tests (must see no tools and be denied on every call).
+grants: []

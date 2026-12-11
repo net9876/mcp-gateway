@@ -1,0 +1,73 @@
+"""Gateway configuration (pydantic-settings).
+
+Everything deployment-specific (tenant, issuer, audience, hostnames, namespace) is
+configuration, never code (DEC-05). Environment variables use the ``MCPGW_`` prefix.
+"""
+
+from __future__ import annotations
+
+from functools import cached_property
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="MCPGW_", env_file=".env", extra="ignore")
+
+    # --- Identity (IDN-001, IDN-010) -------------------------------------------------
+    tenant_id: str = Field(
+        default="", description="Entra tenant ID (GUID). Empty = auth misconfigured."
+    )
+    authority_host: str = "https://login.microsoftonline.com"
+    audience: list[str] = Field(
+        default_factory=list,
+        description="Accepted `aud` values: the gateway app's client ID and/or application ID URI.",
+    )
+    issuer: str | None = Field(
+        default=None, description="Override; default is the tenant v2 issuer."
+    )
+    jwks_url: str | None = Field(
+        default=None, description="Override; default is the tenant v2 JWKS."
+    )
+    jwks_file: Path | None = Field(
+        default=None,
+        description="Local JWKS file instead of Entra (offline dev / quick start only).",
+    )
+    jwks_cache_seconds: int = 3600
+    clock_skew_seconds: int = 60
+
+    # --- Public surface ---------------------------------------------------------------
+    resource_url: str = Field(
+        default="http://localhost:8080/mcp",
+        description="Public URL of the MCP endpoint; used in protected resource metadata.",
+    )
+    allowed_hosts: list[str] = Field(default_factory=lambda: ["localhost:*", "127.0.0.1:*"])
+    allowed_origins: list[str] = Field(
+        default_factory=list, description="Empty = no browser origins."
+    )
+    bind_host: str = "0.0.0.0"  # noqa: S104 - container ingress; exposure is controlled by the platform
+    port: int = 8080
+
+    # --- Registry, policy, audit ----------------------------------------------------------
+    registry_dir: Path = Path("registry")
+    opa_url: str = "http://localhost:8181"
+    opa_timeout_seconds: float = 2.0
+    governance_namespace: str = "io.github.net9876.mcpgw/gateway"
+    tool_separator: str = "."
+    tools_cache_seconds: float = 60.0
+    upstream_timeout_seconds: float = 30.0
+
+    @cached_property
+    def effective_issuer(self) -> str:
+        return self.issuer or f"{self.authority_host}/{self.tenant_id}/v2.0"
+
+    @cached_property
+    def effective_jwks_url(self) -> str:
+        return self.jwks_url or f"{self.authority_host}/{self.tenant_id}/discovery/v2.0/keys"
+
+    @cached_property
+    def authorization_server(self) -> str:
+        """Authorization server advertised in /.well-known/oauth-protected-resource."""
+        return self.effective_issuer

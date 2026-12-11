@@ -1,0 +1,38 @@
+name: build-image
+
+# M0: build and scan only; nothing is pushed until the registry exists (M4).
+on:
+  pull_request:
+    paths: ["src/**", "docker/**", "pyproject.toml", "uv.lock"]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          load: true
+          tags: mcpgw:ci
+      - name: smoke (/healthz)
+        run: |
+          docker run -d --name gw -p 8080:8080 \
+            -e MCPGW_TENANT_ID=ci -e 'MCPGW_AUDIENCE=["api://ci"]' mcpgw:ci
+          for i in $(seq 1 20); do curl -fsS localhost:8080/healthz && exit 0; sleep 1; done
+          docker logs gw; exit 1
+      - name: trivy (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mcpgw:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

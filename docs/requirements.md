@@ -3,8 +3,8 @@
 | Field | Value |
 | --- | --- |
 | Document | `docs/requirements.md` |
-| Version | 0.2.1 (updated with Andrey's decisions DEC-01..08 of 2026-12-10) |
-| Date | 2026-12-10 (v0.1: 2026-12-09) |
+| Version | 0.2.3 (decisions DEC-01..11; 0.2.2 confirmed the scale targets, 0.2.3 adds license and budget) |
+| Date | 2026-12-11 (v0.1: 2026-12-09) |
 | Owner | Andrey |
 | Status | Draft. Assumptions are marked **[A-nn]**, open questions **[Q-nn]** |
 | Companion documents | `docs/architecture.md`, `docs/onboarding-procedure.md`, `docs/status-report-2026-12-10.md`, `docs/implementation-brief.md` (this document is the source of the requirement IDs the others trace to) |
@@ -72,7 +72,7 @@ Not re-verified in this pass (from prior knowledge, to confirm in architecture):
 | --- | --- |
 | A-01 | Microsoft Entra ID is the enterprise IdP for users, groups and workload identities in the first deployment. AWS deployment will federate with the same IdP or use Amazon Cognito / IAM Identity Center. |
 | A-02 | The first deployment is a **lab** in `rg-minibank-lab` that processes **synthetic data only** (consistent with the MiniBank repository README). Compliance controls are built and evidenced, but no formal certification is in scope for the lab. |
-| A-03 | Scale targets for **long-term design** (to be confirmed; R1 onboards servers one at a time, see DEC-03): up to **2,000** registered MCP servers, **50,000** tools, **20,000** human users, **5,000** agent identities, **2,000** requests/second sustained per region. |
+| A-03 | Scale targets, **confirmed by Andrey on 2026-12-11 (DEC-09)** as the design target for R2 (production-grade); R1 does not have to reach them, but its data model must not rule them out. R1 onboards servers one at a time (DEC-03): up to **2,000** registered MCP servers, **50,000** tools, **20,000** human users, **5,000** agent identities, **2,000** requests/second sustained per region. |
 | A-04 | Python 3.12+ with the official `mcp` 2.x SDK, an ASGI stack (e.g. FastAPI/Starlette + uvicorn) and asyncio. |
 | A-05 | ~~APIM as edge~~ **Superseded by decision DEC-01 (2026-12-10):** Azure API Management is not part of the gateway flow for now. Agents connect directly to the gateway; the gateway terminates TLS behind its own ingress. |
 | A-06 | Upstream MCP servers are owned by different teams and cannot all be upgraded on our schedule, so the gateway must adapt to them, not the reverse. |
@@ -105,6 +105,9 @@ Not re-verified in this pass (from prior knowledge, to confirm in architecture):
 | DEC-06 | Claude Code creates the Entra app registrations and reports what it created and what needs a person. | IDN-013 objects are Terraform-managed. |
 | DEC-07 | Repository `net9876/mcp-gateway`. | None beyond DEC-04. |
 | DEC-08 | All infrastructure in Terraform; the environment is destroyed after testing and redeployed when needed. Budget to be decided. | New NFR-OPS-DR-001: destroy/redeploy without manual steps; registry state reproducible from Git. |
+| DEC-09 | Scale targets in A-03 confirmed (2026-12-11): 2,000 servers, 50,000 tools, 20,000 users, 5,000 agents, 2,000 req/s per region. | A-03 marked confirmed; targets bind R2 design, R1 data model must not preclude them. |
+| DEC-10 | License: MIT, same as Andrey's other public repos (2026-12-11). | NFR-MAINT-004 publish-safety applies from the first commit. |
+| DEC-11 | Budget is set after implementation, based on a cost estimate (2026-12-11). | NFR-COST: the M4 deliverable includes a per-resource cost estimate. |
 
 ---
 

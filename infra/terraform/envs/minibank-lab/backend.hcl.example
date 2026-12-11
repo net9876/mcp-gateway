@@ -1,0 +1,10 @@
+# Copy to backend.local.hcl (git-ignored) and fill in. Use the same storage account as
+# MiniBank but this separate key, so the gateway never touches MiniBank state.
+resource_group_name  = "<state-rg>"
+storage_account_name = "<state-storage-account>"
+container_name       = "<state-container>"
+key                  = "mcp-gateway/minibank-lab.tfstate"
+subscription_id      = "<subscription-id>"
+tenant_id            = "<tenant-id>"
+use_azuread_auth     = true
+use_cli              = true
