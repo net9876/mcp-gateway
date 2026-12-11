@@ -17,3 +17,17 @@ build/
 *.egg-info/
 .coverage
 .dev/
+# Local tool and editor state
+.claude/settings.local.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+# Key material must never be committed
+*.pem
+*.key
+*.pfx
+*.p12
+# Terraform crash/lock files
+crash.log
+.terraform.tfstate.lock.info

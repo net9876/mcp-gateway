@@ -43,4 +43,4 @@ See [CLAUDE.md](CLAUDE.md) for commands and conventions, [docs/testing.md](docs/
 
 ## License
 
-To be confirmed before the repository is made public (Apache-2.0 proposed). See `LICENSE`.
+[MIT](LICENSE).

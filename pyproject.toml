@@ -3,6 +3,8 @@ name = "mcpgw"
 version = "0.1.0"
 description = "A governed MCP gateway: one authenticated, policy-checked and audited entry point between AI agents and many MCP servers."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 authors = [{ name = "net9876" }]
 dependencies = [
