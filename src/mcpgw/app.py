@@ -217,7 +217,17 @@ def create_app(
     holder = RegistryHolder(
         registry or load_registry(settings.registry_dir, namespace=settings.governance_namespace)
     )
-    engine = make_engine(settings.database_url) if settings.database_url else None
+    engine = (
+        make_engine(
+            settings.database_url,
+            entra_auth=settings.database_entra_auth,
+            azure_client_id=settings.azure_client_id,
+        )
+        if settings.database_url
+        else None
+    )
+    serve_mcp = settings.role != "controlplane"
+    serve_admin = settings.role != "dataplane"
     sessions = db_sessionmaker(engine) if engine else None
     audit_sink = audit or StdoutJsonSink()
     policy = pdp or OpaPdp(settings.opa_url, timeout=settings.opa_timeout_seconds)
@@ -308,7 +318,7 @@ def create_app(
                     log.warning("registry refresh failed: %s", type(exc).__name__)
 
     routes: list[Route | Mount] = [Route("/healthz", healthz)]
-    if sessions is not None:
+    if sessions is not None and serve_admin:
         routes += admin_routes(
             AdminDeps(
                 sessions=sessions,
@@ -320,7 +330,8 @@ def create_app(
                 refresh=refresh,
             )
         )
-    routes.append(Mount("/", app=mcp_app))
+    if serve_mcp:
+        routes.append(Mount("/", app=mcp_app))
 
     @asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
@@ -333,7 +344,7 @@ def create_app(
         else:
             await push_policy_data(holder.current)
         async with server.session_manager.run(), anyio.create_task_group() as tg:
-            if settings.drift_check_seconds > 0:
+            if settings.drift_check_seconds > 0 and serve_admin:  # drift monitor: control plane
                 tg.start_soon(_drift_loop, deps, settings.drift_check_seconds)
             if engine is not None and settings.registry_refresh_seconds > 0:
                 tg.start_soon(refresh_loop, settings.registry_refresh_seconds)

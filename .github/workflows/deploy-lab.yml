@@ -1,0 +1,62 @@
+# Roll out the gateway to the Azure lab (M4). Manual, and gated by the GitHub environment
+# "lab" (required reviewer). Signs in with OIDC as mcpgw-deploy-github, which can only
+# build images in the gateway's ACR and update the gateway's Container Apps.
+# Infrastructure changes are not made here: they go through `terraform apply`
+# (scripts/lab-deploy.ps1) run by a person.
+#
+# Environment "lab" variables (not secrets): AZURE_CLIENT_ID (terraform output
+# deploy_client_id), AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, LAB_RESOURCE_GROUP, LAB_ACR.
+name: deploy-lab
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-lab
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: lab
+    env:
+      TAG: ${{ github.sha }}
+      RG: ${{ vars.LAB_RESOURCE_GROUP }}
+      ACR: ${{ vars.LAB_ACR }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/login@v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: build images in ACR
+        run: |
+          az acr build -r "$ACR" -t "mcpgw:$TAG" -f docker/Dockerfile . --no-logs
+          az acr build -r "$ACR" -t "mcpgw-opa:$TAG" -f docker/opa.Dockerfile . --no-logs
+      - name: roll out
+        run: |
+          server="$(az acr show -n "$ACR" --query loginServer -o tsv)"
+          az containerapp update -g "$RG" -n ca-mcpgw-dataplane \
+            --container-name gateway --image "$server/mcpgw:$TAG" -o none
+          az containerapp update -g "$RG" -n ca-mcpgw-dataplane \
+            --container-name opa --image "$server/mcpgw-opa:$TAG" -o none
+          az containerapp update -g "$RG" -n ca-mcpgw-controlplane \
+            --container-name gateway --image "$server/mcpgw:$TAG" -o none
+      - name: smoke test
+        run: |
+          fqdn="$(az containerapp show -g "$RG" -n ca-mcpgw-dataplane --query properties.configuration.ingress.fqdn -o tsv)"
+          for i in $(seq 1 30); do
+            curl -fsS "https://$fqdn/healthz" && break
+            sleep 10
+          done
+          curl -fsS "https://$fqdn/healthz"
+          # No token: the gateway must refuse (RFC 9728 challenge), never serve.
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://$fqdn/mcp" \
+            -H 'content-type: application/json' -d '{}')"
+          test "$code" = "401"
+          echo "gateway https://$fqdn/mcp is up and refuses anonymous calls"

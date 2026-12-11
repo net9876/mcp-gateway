@@ -78,7 +78,9 @@ def write_registry(root: Path) -> Path:
     return root
 
 
-def replica(issuer: Issuer, db_url: str, registry_dir: Path, upstream: Upstream) -> Starlette:
+def replica(
+    issuer: Issuer, db_url: str, registry_dir: Path, upstream: Upstream, role: str = "all"
+) -> Starlette:
     async def jwks() -> dict[str, Any]:
         return issuer.jwks()
 
@@ -93,6 +95,7 @@ def replica(issuer: Issuer, db_url: str, registry_dir: Path, upstream: Upstream)
         registry_dir=registry_dir,
         database_url=db_url,
         registry_refresh_seconds=0.1,
+        role=role,  # type: ignore[arg-type]
     )
     return create_app(
         settings,
@@ -262,3 +265,24 @@ def test_cli_kill_switch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert main(["reinstate", "1", "--database-url", url]) == 0
     assert main(["suspensions", "--database-url", url]) == 0
     assert capsys.readouterr().out.strip().endswith("[]")
+
+
+async def test_roles_split_data_and_control_plane(issuer: Issuer, tmp_path: Path) -> None:
+    """M4: one image, two Container Apps: /mcp on the data plane, /admin on the control plane."""
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'roles.db'}"
+    registry_dir = write_registry(tmp_path / "registry")
+    upstream = make_upstream()
+    data = replica(issuer, db_url, registry_dir, upstream, role="dataplane")
+    control = replica(issuer, db_url, registry_dir, upstream, role="controlplane")
+    admin = issuer.token(azp=ADMIN_CLIENT_ID, roles=("Mcp.Admin",))
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(upstream.server.session_manager.run())
+        await stack.enter_async_context(data.router.lifespan_context(data))
+        await stack.enter_async_context(control.router.lifespan_context(control))
+        assert await call(data, issuer.token()) == "ok"
+        async with http(data, admin) as h:
+            assert (await h.get("/admin/v1/servers")).status_code == 404
+        async with http(control, admin) as h:
+            assert (await h.get("/admin/v1/servers")).status_code == 200
+            assert (await h.post("/mcp", json={})).status_code == 404
+            assert (await h.get("/healthz")).status_code == 200

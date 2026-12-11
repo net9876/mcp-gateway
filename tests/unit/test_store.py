@@ -213,3 +213,25 @@ async def test_bootstrap_migrates_and_rebuilds_from_git(tmp_path: Path) -> None:
     await engine.dispose()
     assert first.changed and not again.changed
     assert set(reg.servers) == {"mslearn", "everything", "deepwiki", "github"}
+
+
+async def test_entra_database_password() -> None:
+    """M4: PostgreSQL sign-in uses an Entra token for the managed identity, no password."""
+    from mcpgw.store.db import PG_ENTRA_SCOPE, entra_password
+
+    class Token:
+        token = "entra-token"  # gitleaks:allow - synthetic
+
+    scopes: list[str] = []
+
+    class Credential:
+        def get_token(self, scope: str) -> Token:
+            scopes.append(scope)
+            return Token()
+
+    assert await entra_password(credential=Credential())() == "entra-token"
+    assert scopes == [PG_ENTRA_SCOPE]
+    with pytest.raises(ValueError, match="postgresql"):
+        make_engine("sqlite+aiosqlite:///x.db", entra_auth=True)
+    engine = make_engine("postgresql+asyncpg://id-mcpgw@db.example:5432/mcpgw", entra_auth=True)
+    await engine.dispose()

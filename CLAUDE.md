@@ -19,6 +19,10 @@ uv run mcpgw db upgrade                     # migrations
 uv run mcpgw manifest apply --all           # make the database match registry/ (idempotent, audited)
 uv run mcpgw suspend server mslearn --reason "..."   # kill switch; also tool <alias.tool> | agent <name>
 uv run mcpgw suspensions / reinstate <id>
+# Azure lab (M4; PowerShell; needs az login and backend.local.hcl). Ask before running deploy/destroy.
+./scripts/lab-deploy.ps1                     # registry + images, terraform apply, Key Vault secrets, rollout
+./scripts/lab-stop.ps1 / ./scripts/lab-start.ps1
+./scripts/lab-destroy.ps1                    # runtime only; -IncludeEntra for everything
 # Quick start without Azure:
 uv run python scripts/dev_token.py init && docker compose -f docker/compose.yaml up --build
 ```
