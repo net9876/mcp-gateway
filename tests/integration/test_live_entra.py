@@ -62,14 +62,15 @@ async def entra_token(client_id: str, secret: str) -> str:
 
 def registry() -> Registry:
     reg = Registry()
-    reg.servers["mslearn"] = UpstreamServer(
-        alias="mslearn",
-        url="https://learn.microsoft.com/api/mcp",
-        state="approved",
-        tier="T3",
-        hosting="third-party-remote",
-        allowed_hosts=("learn.microsoft.com",),
-    )
+    for alias in ("mslearn", "ungranted"):  # same public server, the agent has no grant for the 2nd
+        reg.servers[alias] = UpstreamServer(
+            alias=alias,
+            url="https://learn.microsoft.com/api/mcp",
+            state="approved",
+            tier="T3",
+            hosting="third-party-remote",
+            allowed_hosts=("learn.microsoft.com",),
+        )
     for name, cid, grants in [
         ("agent-sample-lab", ENV["AGENT_SAMPLE_CLIENT_ID"], (Grant("mslearn"),)),
         ("agent-noaccess-lab", ENV["AGENT_NOACCESS_CLIENT_ID"], ()),
@@ -94,7 +95,20 @@ async def test_entra_agents_end_to_end() -> None:
         audit=audit,
     )
     sample = await entra_token(ENV["AGENT_SAMPLE_CLIENT_ID"], ENV["AGENT_SAMPLE_SECRET"])
-    noaccess = await entra_token(ENV["AGENT_NOACCESS_CLIENT_ID"], ENV["AGENT_NOACCESS_SECRET"])
+
+    # Layer 1 (Entra): the gateway app requires a role assignment, so an agent with no
+    # role cannot even obtain a token for it (AADSTS501051).
+    async with httpx2.AsyncClient(timeout=30) as raw:
+        r = await raw.post(
+            f"https://login.microsoftonline.com/{TENANT}/oauth2/v2.0/token",
+            data={
+                "grant_type": "client_credentials",
+                "client_id": ENV["AGENT_NOACCESS_CLIENT_ID"],
+                "client_secret": ENV["AGENT_NOACCESS_SECRET"],
+                "scope": f"api://{GW_APP}/.default",
+            },
+        )
+    assert r.status_code == 400 and "AADSTS501051" in r.json().get("error_description", "")
 
     def http(token: str | None) -> httpx2.AsyncClient:
         return httpx2.AsyncClient(
@@ -111,18 +125,15 @@ async def test_entra_agents_end_to_end() -> None:
         ):
             names = [t.name for t in (await c.list_tools()).tools]
             assert any(n.startswith("mslearn.") for n in names)
+            # Layer 2 (gateway policy): tools of a server without a grant are hidden ...
+            assert not any(n.startswith("ungranted.") for n in names)
             search = next(n for n in names if n.endswith("docs_search"))
             result = await c.call_tool(search, {"query": "Azure Container Apps"})
             assert not result.is_error and result.content
-
-        async with (
-            http(noaccess) as h,
-            Client(streamable_http_client(URL, http_client=h), cache=None) as c,
-        ):
-            assert (await c.list_tools()).tools == []
+            # ... and calling one is denied with the policy id (AUZ-008).
             with pytest.raises(MCPError) as exc:
-                await c.call_tool(search, {"query": "x"})
-            assert "mcpgw.role_required" in exc.value.message
+                await c.call_tool("ungranted." + search.split(".", 1)[1], {"query": "x"})
+            assert "mcpgw.grant_required" in exc.value.message
 
         # Real Entra token for another audience (Microsoft Graph) must be rejected.
         async with httpx2.AsyncClient(timeout=30) as raw:
@@ -144,5 +155,5 @@ async def test_entra_agents_end_to_end() -> None:
             )
             assert resp.status_code == 401
 
-    for tok in (sample, noaccess, graph_token):
+    for tok in (sample, graph_token):
         assert all(tok not in e.to_json() for e in audit.events)
