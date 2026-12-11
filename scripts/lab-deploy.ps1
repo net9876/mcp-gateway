@@ -15,21 +15,21 @@ param(
   [switch] $AutoApprove
 )
 . "$PSScriptRoot/lab-common.ps1"
-$approve = if ($AutoApprove) { @('-auto-approve') } else { @() }
+[string[]] $approve = @(); if ($AutoApprove) { $approve = @('-auto-approve') }
 Initialize-LabTerraform
 
 Write-Host "== 1/4 container registry and images ($ImageTag)"
-terraform -chdir="$TfDir" apply -input=false @approve `
-  -target='module.lab.azurerm_container_registry.this' -var "image_tag=$ImageTag"
+terraform "-chdir=$TfDir" apply '-input=false' @approve `
+  '-target=module.lab.azurerm_container_registry.this' "-var=image_tag=$ImageTag"
 $acr = az acr list --query "[?tags.component=='mcp-gateway' && starts_with(name, 'acrmcpgw')].name | [0]" -o tsv
 if (-not $acr) { throw 'gateway container registry not found' }
 az acr build -r $acr -t "mcpgw:$ImageTag" -f docker/Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-opa:$ImageTag" -f docker/opa.Dockerfile $Root --no-logs -o none
 
 Write-Host '== 2/4 infrastructure'
-terraform -chdir="$TfDir" apply -input=false @approve -var "image_tag=$ImageTag"
+terraform "-chdir=$TfDir" apply '-input=false' @approve "-var=image_tag=$ImageTag"
 $lab = Get-LabOutputs
-$url = terraform -chdir="$TfDir" output -raw gateway_url
+$url = terraform "-chdir=$TfDir" output -raw gateway_url
 
 Write-Host '== 3/4 upstream secrets'
 $pat = Get-DotEnvValue 'MCPGW_SECRET_GITHUB_PAT'

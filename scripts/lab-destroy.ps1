@@ -13,11 +13,11 @@ param(
   [switch] $AutoApprove
 )
 . "$PSScriptRoot/lab-common.ps1"
-$approve = if ($AutoApprove) { @('-auto-approve') } else { @() }
+[string[]] $approve = @(); if ($AutoApprove) { $approve = @('-auto-approve') }
 Initialize-LabTerraform
 if ($IncludeEntra) {
-  terraform -chdir="$TfDir" destroy -input=false @approve
+  terraform "-chdir=$TfDir" destroy '-input=false' @approve
 } else {
-  terraform -chdir="$TfDir" destroy -input=false @approve `
-    -target='module.lab' -target='module.deploy_oidc' -target='random_string.suffix'
+  terraform "-chdir=$TfDir" destroy '-input=false' @approve `
+    '-target=module.lab' '-target=module.deploy_oidc' '-target=random_string.suffix'
 }

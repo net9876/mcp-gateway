@@ -6,11 +6,11 @@ $Root = Split-Path -Parent $PSScriptRoot
 $TfDir = Join-Path $Root 'infra/terraform/envs/minibank-lab'
 
 function Initialize-LabTerraform {
-  terraform -chdir="$TfDir" init -backend-config=backend.local.hcl -input=false | Out-Null
+  terraform "-chdir=$TfDir" init '-backend-config=backend.local.hcl' '-input=false' | Out-Null
 }
 
 function Get-LabOutputs {
-  $json = terraform -chdir="$TfDir" output -json lab
+  $json = terraform "-chdir=$TfDir" output -json lab
   if (-not $json) { throw 'no lab outputs: is the lab deployed? run scripts/lab-deploy.ps1' }
   return $json | ConvertFrom-Json
 }
