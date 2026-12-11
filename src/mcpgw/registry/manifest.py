@@ -86,6 +86,7 @@ def validate_server(
         raise ManifestError(source, problems)
     assert gov is not None
     problems += _egress_problems(doc, gov)
+    problems += _header_problems(gov)
     if (
         require_pins
         and gov["hosting"] == "third-party-remote"
@@ -98,6 +99,40 @@ def validate_server(
         )
     if problems:
         raise ManifestError(source, problems)
+
+
+# Headers the gateway owns: never set statically (credentials go through ``credential``).
+RESERVED_HEADERS = frozenset(
+    {
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "host",
+        "content-length",
+        "content-type",
+        "accept",
+        "transfer-encoding",
+        "connection",
+    }
+)
+
+
+def _header_problems(gov: Mapping[str, Any]) -> list[str]:
+    """IDN-003 / SEC-002: no credentials or protocol headers in upstream_headers."""
+    out: list[str] = []
+    cred_header = str((gov.get("credential") or {}).get("header", "")).lower()
+    for name in gov.get("upstream_headers") or {}:
+        low = str(name).lower()
+        if (
+            low in RESERVED_HEADERS
+            or (low.startswith("mcp-"))
+            or (cred_header and low == cred_header)
+        ):
+            out.append(
+                f"upstream_headers: {name} is reserved; credentials belong in 'credential' "
+                "(IDN-003)"
+            )
+    return out
 
 
 def _egress_problems(doc: Mapping[str, Any], gov: Mapping[str, Any]) -> list[str]:

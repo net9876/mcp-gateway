@@ -55,6 +55,9 @@ class UpstreamServer:
     private_network: bool = False
     # tool name -> approved definition hash; None = the manifest pins nothing (LIFE-002)
     pinned_tools: dict[str, str] | None = None
+    limits: dict[str, Any] | None = None  # POL-005/006 overrides, see dataplane/limits.py
+    credential: dict[str, str] | None = None  # IDN-003: mode, secret name, header
+    headers: dict[str, str] | None = None  # static upstream_headers
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +139,9 @@ def load_server(
         version=str(doc["version"]),
         private_network=bool(gov.get("private_network", False)),
         pinned_tools=dict(gov["pinned_tools"]) if "pinned_tools" in gov else None,
+        limits=dict(gov["limits"]) if "limits" in gov else None,
+        credential=dict(gov["credential"]) if "credential" in gov else None,
+        headers=dict(gov["upstream_headers"]) if "upstream_headers" in gov else None,
     )
 
 

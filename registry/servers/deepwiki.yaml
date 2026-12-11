@@ -1,0 +1,34 @@
+# DeepWiki MCP server (Cognition): questions and generated docs about public GitHub repos.
+# Second third-party upstream (M3): aggregation, and later a legacy-SSE upstream (M5).
+# Source: https://docs.devin.ai/work-with-devin/deepwiki-mcp
+$schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+name: com.deepwiki/mcp
+title: DeepWiki
+description: Read generated documentation and ask questions about public GitHub repositories.
+version: "2026.12.11"   # the remote server publishes no version; the date it was pinned
+websiteUrl: https://docs.devin.ai/work-with-devin/deepwiki-mcp
+remotes:
+  - type: streamable-http
+    url: https://mcp.deepwiki.com/mcp
+_meta:
+  io.github.net9876.mcpgw/gateway:
+    alias: deepwiki
+    lifecycle: approved
+    tier: T3                     # T4 read-only public data, +1 third-party modifier (9a)
+    hosting: third-party-remote
+    owner_team: gateway-maintainers
+    data_classification: public
+    protocol_versions: ["2026-07-28"]   # detected by mcpgw probe, 2026-12-11
+    egress_hosts: [mcp.deepwiki.com]
+    destructive_tools: []
+    # Cognition's platform terms; DeepWiki has no separate MCP terms page (checked 2026-12-11).
+    terms_url: https://cognition.com/legal/platform-terms-of-service
+    notes: Public repositories only; questions are sent to a third party, so no internal data.
+    # Approved tool definitions (LIFE-002). Regenerate with: mcpgw probe deepwiki --pins
+    pinned_tools:
+      ask_wiki_question: 093d31127ed5a6d172e176aeabc686d0eba41652a5343c448a64b2f061fec0c2
+      read_wiki_contents: 76436d2106c70ac62ee6141f0b94e1d95107821d92cddb5c6b07e813f328b8de
+      read_wiki_structure: 74f9adc2c5d06ce2f6328f3d713f2e91f97d81fdf0c8fb0ab923b74f4a18fe59
+    limits:
+      rate_per_agent: 30/min     # a free public service: stay a polite client
+      timeout_seconds: 90        # ask_wiki_question generates an answer and can be slow

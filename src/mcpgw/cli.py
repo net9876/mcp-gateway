@@ -150,7 +150,19 @@ def _probe(args: argparse.Namespace) -> int:
     db_url = args.database_url or os.environ.get("MCPGW_DATABASE_URL")
 
     async def run() -> int:
-        pool = UpstreamPool(timeout=args.timeout, tools_cache_seconds=0)
+        import os
+
+        from mcpgw.credentials.store import secret_store_from
+
+        pool = UpstreamPool(
+            timeout=args.timeout,
+            tools_cache_seconds=0,
+            secrets=secret_store_from(  # same secret store settings as the gateway
+                key_vault_url=os.environ.get("MCPGW_KEY_VAULT_URL"),
+                azure_client_id=os.environ.get("MCPGW_AZURE_CLIENT_ID"),
+                ttl=0,
+            ),
+        )
         failed = 0
         try:
             results = [await probe(pool, reg.servers[a]) for a in aliases]

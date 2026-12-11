@@ -52,6 +52,9 @@ async def load_registry_from_db(
             version=row.version,
             private_network=row.private_network,
             pinned_tools=dict(row.pinned_tools) if row.pinned_tools is not None else None,
+            limits=dict(row.limits) if row.limits is not None else None,
+            credential=dict(row.credential) if row.credential is not None else None,
+            headers=dict(row.upstream_headers) if row.upstream_headers is not None else None,
         )
     agents = await session.scalars(
         select(m.Agent).options(selectinload(m.Agent.grants)).order_by(m.Agent.name)

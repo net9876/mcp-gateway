@@ -1,0 +1,34 @@
+# GitHub's remote MCP server. First credentialed upstream (M3): the gateway calls it with
+# its own fine-grained PAT (scratch repository only), read from the secret store; agents
+# never see the PAT and their tokens never reach GitHub (IDN-003).
+# Sources: https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-your-ide/set-up-the-github-mcp-server
+#          https://github.com/github/github-mcp-server/blob/main/docs/server-configuration.md
+$schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+name: io.github.github/github-mcp-server
+title: GitHub
+description: GitHub repositories and issues (read-only toolsets) through GitHub's remote MCP server.
+version: "2026.12.11"   # the remote server publishes no version; the date it was onboarded
+websiteUrl: https://github.com/github/github-mcp-server
+remotes:
+  - type: streamable-http
+    url: https://api.githubcopilot.com/mcp/
+_meta:
+  io.github.net9876.mcpgw/gateway:
+    alias: github
+    # sandbox until the PAT exists: approval needs a probe with it to pin the tools
+    # (mcpgw probe github --pins), then lifecycle: approved in a reviewed PR.
+    lifecycle: sandbox
+    tier: T3                     # read-only on a scratch repo, +1 third-party modifier (9a)
+    hosting: third-party-remote
+    owner_team: gateway-maintainers
+    data_classification: public
+    egress_hosts: [api.githubcopilot.com]
+    credential:
+      mode: bearer
+      secret: github-pat         # Key Vault secret (MCPGW_SECRET_GITHUB_PAT locally)
+    upstream_headers:
+      X-MCP-Readonly: "true"     # GitHub hides every write tool
+      X-MCP-Toolsets: repos,issues
+    destructive_tools: []
+    test_agents: [agent-sample-lab]
+    terms_url: https://docs.github.com/en/site-policy/github-terms/github-terms-of-service

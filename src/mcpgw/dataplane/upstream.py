@@ -19,6 +19,8 @@ import mcp_types as types
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from mcpgw.credentials.store import SecretCache
+from mcpgw.credentials.upstream_auth import auth_for
 from mcpgw.dataplane.egress import TransportFactory, make_upstream_client
 from mcpgw.registry.static import UpstreamServer
 
@@ -36,25 +38,34 @@ class UpstreamPool:
         tools_cache_seconds: float,
         transport_factory: TransportFactory | None = None,
         clock: Callable[[], float] = time.monotonic,
+        secrets: SecretCache | None = None,
     ) -> None:
         self._timeout = timeout
         self._ttl = tools_cache_seconds
         self._transport_factory = transport_factory
         self._clock = clock
-        self._http: dict[str, httpx2.AsyncClient] = {}
+        self._secrets = secrets
+        # Keyed by alias and connection settings: a registry change gets a fresh client.
+        self._http: dict[tuple[str, str], httpx2.AsyncClient] = {}
         self._tools: dict[str, tuple[float, list[types.Tool]]] = {}
         self._locks: dict[str, anyio.Lock] = {}
 
     def _http_for(self, server: UpstreamServer) -> httpx2.AsyncClient:
-        client = self._http.get(server.alias)
+        key = (
+            server.alias,
+            repr((server.allowed_hosts, server.private_network, server.credential, server.headers)),
+        )
+        client = self._http.get(key)
         if client is None:
             client = make_upstream_client(
                 server.allowed_hosts,
                 timeout=self._timeout,
                 private_network=server.private_network,
                 transport_factory=self._transport_factory,
+                auth=auth_for(server.credential, self._secrets),
+                headers=server.headers,
             )
-            self._http[server.alias] = client
+            self._http[key] = client
         return client
 
     @asynccontextmanager
@@ -105,3 +116,5 @@ class UpstreamPool:
         for c in self._http.values():
             await c.aclose()
         self._http.clear()
+        if self._secrets is not None:
+            await self._secrets.aclose()
