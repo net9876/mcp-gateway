@@ -131,7 +131,7 @@ def create_app(
     if not settings.audience:
         raise RuntimeError("MCPGW_AUDIENCE must list the gateway app's client ID / app ID URI")
 
-    reg = registry or load_registry(settings.registry_dir)
+    reg = registry or load_registry(settings.registry_dir, namespace=settings.governance_namespace)
     audit_sink = audit or StdoutJsonSink()
     policy = pdp or OpaPdp(settings.opa_url, timeout=settings.opa_timeout_seconds)
     upstreams = UpstreamPool(

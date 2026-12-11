@@ -17,6 +17,7 @@ dependencies = [
     "pydantic-settings>=2.16",
     "pyjwt[crypto]>=2.15",
     "pyyaml>=6.0",
+    "jsonschema>=4.25",
 ]
 
 [project.scripts]
@@ -29,6 +30,7 @@ dev = [
     "pyright>=1.1.408",
     "cryptography>=46",
     "anyio>=4.16",
+    "types-jsonschema>=4.26.0.20261006",
 ]
 
 [build-system]

@@ -39,7 +39,7 @@ jobs:
         run: |
           uv run python scripts/gen_traceability.py
           git diff --exit-code docs/traceability.md
-      - run: uv run mcpgw validate --registry-dir registry
+      - run: uv run mcpgw manifest validate
 
   policy:
     runs-on: ubuntu-latest

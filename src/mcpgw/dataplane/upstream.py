@@ -51,6 +51,7 @@ class UpstreamPool:
             client = make_upstream_client(
                 server.allowed_hosts,
                 timeout=self._timeout,
+                private_network=server.private_network,
                 transport_factory=self._transport_factory,
             )
             self._http[server.alias] = client

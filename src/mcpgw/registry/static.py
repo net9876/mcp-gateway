@@ -1,8 +1,8 @@
-"""Static, file-based registry for M1.
+"""File-based registry: the Git manifests under ``registry/`` (REG-001).
 
-Reads ``registry/servers/*.yaml`` and ``registry/agents/*.yaml``. M2 replaces this with
-PostgreSQL rebuilt from the same Git manifests; the in-memory models below are the
-contract the data plane uses either way.
+Reads ``registry/servers/*`` (server.json + governance block, see ``manifest.py``) and
+``registry/agents/*``. The database (M2) is rebuilt from the same manifests (DEC-08); the
+in-memory models below are the contract the data plane uses either way.
 
 Agent client IDs are tenant-specific, so manifests may reference them indirectly with
 ``client_id_env`` (the name of an environment variable) to keep the repo publish-safe.
@@ -16,7 +16,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
+from mcpgw.registry.manifest import (
+    DEFAULT_NAMESPACE,
+    MANIFEST_SUFFIXES,
+    ManifestError,
+    governance,
+    read_document,
+    validate_agent,
+    validate_server,
+)
 
 ServerState = Literal[
     "draft", "sandbox", "pending-approval", "approved", "deprecated", "retired", "suspended"
@@ -24,7 +32,11 @@ ServerState = Literal[
 
 
 class RegistryError(ValueError):
-    """A manifest is invalid."""
+    """The registry is invalid. ``problems`` lists every issue, prefixed with its file."""
+
+    def __init__(self, problems: list[str]):
+        self.problems = problems
+        super().__init__("; ".join(problems))
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +50,9 @@ class UpstreamServer:
     destructive_tools: frozenset[str] = frozenset()
     test_agents: frozenset[str] = frozenset()
     description: str = ""
+    name: str = ""  # server.json reverse-DNS name
+    version: str = ""
+    private_network: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,78 +97,111 @@ class Registry:
         }
 
 
-def _req(doc: Mapping[str, Any], key: str, path: Path) -> Any:
-    if key not in doc or doc[key] in (None, ""):
-        raise RegistryError(f"{path.name}: missing required field '{key}'")
-    return doc[key]
+def _files(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.glob("*") if p.suffix in MANIFEST_SUFFIXES)
 
 
-def _load_yaml(path: Path) -> Mapping[str, Any]:
-    with path.open(encoding="utf-8") as fh:
-        doc = yaml.safe_load(fh)
-    if not isinstance(doc, Mapping):
-        raise RegistryError(f"{path.name}: expected a mapping at top level")
-    return doc  # type: ignore[return-value]
-
-
-def load_server(path: Path) -> UpstreamServer:
-    doc = _load_yaml(path)
-    alias = str(_req(doc, "alias", path))
-    if not alias.replace("-", "").replace("_", "").isalnum() or "." in alias:
-        raise RegistryError(f"{path.name}: alias must be alphanumeric with - or _")
-    hosts = tuple(str(h).lower() for h in doc.get("allowed_hosts", []))
-    if not hosts:
-        raise RegistryError(f"{path.name}: allowed_hosts must list at least one host (SEC-003)")
+def load_server(path: Path, *, namespace: str = DEFAULT_NAMESPACE) -> UpstreamServer:
+    doc = read_document(path)
+    validate_server(doc, namespace=namespace, source=path.name)
+    gov = governance(doc, namespace)
+    assert gov is not None
+    remotes = [r for r in doc["remotes"] if r["type"] == "streamable-http"]
+    if not remotes:
+        raise ManifestError(
+            path.name, ["remotes: no streamable-http remote (legacy SSE arrives in M5)"]
+        )
     return UpstreamServer(
-        alias=alias,
-        url=str(_req(doc, "url", path)),
-        state=doc.get("state", "draft"),
-        tier=str(doc.get("tier", "T2")),
-        hosting=str(doc.get("hosting", "third-party-remote")),
-        allowed_hosts=hosts,
-        destructive_tools=frozenset(doc.get("destructive_tools", [])),
-        test_agents=frozenset(doc.get("test_agents", [])),
-        description=str(doc.get("description", "")),
+        alias=str(gov["alias"]),
+        url=str(remotes[0]["url"]),
+        state=gov["lifecycle"],
+        tier=str(gov["tier"]),
+        hosting=str(gov["hosting"]),
+        allowed_hosts=tuple(str(h).lower().rstrip(".") for h in gov["egress_hosts"]),
+        destructive_tools=frozenset(gov.get("destructive_tools", [])),
+        test_agents=frozenset(gov.get("test_agents", [])),
+        description=str(doc["description"]),
+        name=str(doc["name"]),
+        version=str(doc["version"]),
+        private_network=bool(gov.get("private_network", False)),
     )
 
 
-def load_agent(path: Path, env: Mapping[str, str]) -> Agent | None:
-    """Return the agent, or None when its client ID is not configured in this deployment."""
-    doc = _load_yaml(path)
-    name = str(_req(doc, "name", path))
-    client_id = doc.get("client_id")
-    if not client_id and doc.get("client_id_env"):
-        client_id = env.get(str(doc["client_id_env"]))
+def _agent_from(doc: Mapping[str, Any], env: Mapping[str, str]) -> tuple[str, Agent | None]:
+    name = str(doc["name"])
+    client_id = doc.get("client_id") or env.get(str(doc.get("client_id_env", "")))
     if not client_id:
-        return None
+        return name, None
     grants = tuple(
         Grant(server=str(g["server"]), allow_destructive=bool(g.get("allow_destructive", False)))
         for g in doc.get("grants", [])
     )
-    return Agent(
+    return name, Agent(
         name=name,
         client_id=str(client_id),
-        owner=str(_req(doc, "owner", path)),
+        owner=str(doc["owner"]),
         purpose=str(doc.get("purpose", "")),
         grants=grants,
     )
 
 
-def load_registry(root: Path, env: Mapping[str, str] | None = None) -> Registry:
+def load_registry(
+    root: Path, env: Mapping[str, str] | None = None, *, namespace: str = DEFAULT_NAMESPACE
+) -> Registry:
+    """Load and cross-check every manifest; raise RegistryError listing all problems.
+
+    Agents whose client ID is not configured in this deployment are validated but skipped.
+    """
     env = os.environ if env is None else env
     reg = Registry()
-    for p in sorted((root / "servers").glob("*.yaml")):
-        s = load_server(p)
-        if s.alias in reg.servers:
-            raise RegistryError(f"duplicate server alias '{s.alias}' (SEC-006)")
-        reg.servers[s.alias] = s
-    names: set[str] = set()
-    for p in sorted((root / "agents").glob("*.yaml")):
-        a = load_agent(p, env)
-        if a is None:
+    problems: list[str] = []
+    names: dict[str, str] = {}
+    for p in _files(root / "servers"):
+        try:
+            s = load_server(p, namespace=namespace)
+        except ManifestError as exc:
+            problems += [f"{exc.source}: {m}" for m in exc.problems]
             continue
-        if a.name in names or a.client_id in reg.agents_by_client_id:
-            raise RegistryError(f"duplicate agent '{a.name}'")
-        names.add(a.name)
-        reg.agents_by_client_id[a.client_id] = a
+        if s.alias in reg.servers:
+            problems.append(f"{p.name}: duplicate server alias '{s.alias}' (SEC-006)")
+        elif s.name in names:
+            problems.append(f"{p.name}: server name '{s.name}' already used by {names[s.name]}")
+        else:
+            reg.servers[s.alias] = s
+            names[s.name] = p.name
+    agent_names: set[str] = set()
+    grants_seen: list[tuple[str, str]] = []
+    for p in _files(root / "agents"):
+        try:
+            doc = read_document(p)
+            validate_agent(doc, source=p.name)
+        except ManifestError as exc:
+            problems += [f"{exc.source}: {m}" for m in exc.problems]
+            continue
+        name, agent = _agent_from(doc, env)
+        if name in agent_names:
+            problems.append(f"{p.name}: duplicate agent '{name}'")
+            continue
+        agent_names.add(name)
+        grants_seen += [(p.name, str(g["server"])) for g in doc.get("grants", [])]
+        if agent is None:
+            continue
+        if agent.client_id in reg.agents_by_client_id:
+            problems.append(f"{p.name}: client ID already used by another agent")
+            continue
+        reg.agents_by_client_id[agent.client_id] = agent
+    if not problems:
+        problems += [
+            f"{src}: grant for unknown server '{srv}'"
+            for src, srv in grants_seen
+            if srv not in reg.servers
+        ]
+        problems += [
+            f"server '{s.alias}': unknown test agent '{t}'"
+            for s in reg.servers.values()
+            for t in sorted(s.test_agents)
+            if t not in agent_names
+        ]
+    if problems:
+        raise RegistryError(problems)
     return reg
