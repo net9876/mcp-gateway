@@ -22,6 +22,7 @@ services:
       MCPGW_AGENT_SAMPLE_LAB_CLIENT_ID: dev-agent
       MCPGW_AGENT_NOACCESS_LAB_CLIENT_ID: dev-noaccess
       MCPGW_DATABASE_URL: postgresql+asyncpg://mcpgw:local-dev-only@postgres:5432/mcpgw
+      MCPGW_SECRET_GITHUB_PAT: ${MCPGW_SECRET_GITHUB_PAT:-}   # optional; GitHub tools need it
     volumes:
       - ../.dev:/dev-keys:ro
       - ../registry:/app/registry-dev:ro

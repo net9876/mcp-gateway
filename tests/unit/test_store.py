@@ -119,7 +119,7 @@ async def test_update_is_audited_with_before_and_after(
     assert row.actor == "git:def" and row.target == "mslearn"
     assert row.before is not None and row.after is not None
     assert row.before["manifest_hash"] != row.after["manifest_hash"]
-    assert versions == 3  # mslearn x2, everything x1
+    assert versions == 1 + len(list((registry_copy / "servers").glob("*.yaml")))  # mslearn x2
 
 
 @pytest.mark.req("LIFE-001")
@@ -163,7 +163,7 @@ async def test_removed_manifests_retire_server_and_delete_agent(
     }
     async with db() as s:
         reg = await load_registry_from_db(s, ENV)
-    assert set(reg.servers) == {"mslearn"}
+    assert set(reg.servers) == {"mslearn", "deepwiki", "github"}
     assert [g.server for g in reg.agents_by_client_id["a"].grants] == ["mslearn"]
 
 
@@ -212,4 +212,4 @@ async def test_bootstrap_migrates_and_rebuilds_from_git(tmp_path: Path) -> None:
         reg = await load_registry_from_db(s, ENV)
     await engine.dispose()
     assert first.changed and not again.changed
-    assert set(reg.servers) == {"mslearn", "everything"}
+    assert set(reg.servers) == {"mslearn", "everything", "deepwiki", "github"}
