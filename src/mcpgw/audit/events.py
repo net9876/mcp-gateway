@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import sys
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -51,6 +52,8 @@ class AuditEvent:
     error_code: str | None = None
     detail: dict[str, Any] = field(default_factory=dict[str, Any])
     time: str = field(default_factory=_now)
+    # Finds the same event in Log Analytics and in the hash chain (AUD-003, ADR 0012).
+    event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     schema: str = SCHEMA_VERSION
 
     def to_json(self) -> str:
