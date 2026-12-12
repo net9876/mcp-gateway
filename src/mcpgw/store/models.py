@@ -184,3 +184,15 @@ class ClientSession(Base):
     protocol_version: Mapped[str] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+
+class AdmissionCounter(Base):
+    """Shared rate and quota counters (POL-005, ADR 0011). ``key`` names the counter, e.g.
+    ``r|agent/a1/server/mslearn|120/min``; ``a``/``b`` are its state (see admission.py).
+    One row per counter, not per window, so the table stays as large as the set of keys."""
+
+    __tablename__ = "admission_counter"
+
+    key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    a: Mapped[float | None] = mapped_column(Float, nullable=True)
+    b: Mapped[float] = mapped_column(Float, default=0.0)

@@ -28,6 +28,7 @@ from mcpgw.admin.api import AdminDeps, admin_routes
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
 from mcpgw.credentials.store import SecretCache, secret_store_from
+from mcpgw.dataplane.admission import AdmissionStore, admission_store_from
 from mcpgw.dataplane.egress import TransportFactory
 from mcpgw.dataplane.gateway import SCOPE_KEY, GatewayDeps, build_server, check_drift
 from mcpgw.dataplane.limits import GatewayLimits, Rate
@@ -210,6 +211,7 @@ def create_app(
     upstream_transport: TransportFactory | None = None,
     secrets: SecretCache | None = None,
     state_store: StateStore | None = None,
+    admission_store: AdmissionStore | None = None,
 ) -> Starlette:
     settings = settings or Settings()
     if not settings.tenant_id and not settings.issuer:
@@ -257,7 +259,12 @@ def create_app(
         leeway_seconds=settings.clock_skew_seconds,
         on_failure=_record_failure,
     )
+    # ADR 0011: counters shared by all replicas; the memory store refuses to run on several.
+    admission = admission_store or admission_store_from(
+        settings.admission_store, replicas=settings.dataplane_replicas, sessions=sessions
+    )
     deps = GatewayDeps(
+        admission=admission,
         registry=lambda: holder.current,
         pdp=policy,
         upstreams=upstreams,
@@ -267,6 +274,10 @@ def create_app(
         limits=GatewayLimits(
             agent_rate=_rate(settings.rate_limit_per_agent),
             agent_server_rate=_rate(settings.rate_limit_per_agent_server),
+            agent_calls_per_hour=settings.agent_calls_per_hour,
+            agent_calls_per_day=settings.agent_calls_per_day,
+            destructive_calls_per_hour=settings.destructive_calls_per_hour,
+            destructive_calls_per_day=settings.destructive_calls_per_day,
             timeout_seconds=settings.upstream_timeout_seconds,
             max_request_bytes=settings.max_request_bytes,
             max_response_bytes=settings.max_response_bytes,
@@ -371,6 +382,7 @@ def create_app(
             tg.cancel_scope.cancel()
         await upstreams.aclose()
         await store.aclose()
+        await admission.aclose()
         if engine is not None:
             await engine.dispose()
 

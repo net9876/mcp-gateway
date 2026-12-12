@@ -25,7 +25,14 @@ from mcp_types.jsonrpc import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
 from mcpgw.dataplane import pins
-from mcpgw.dataplane.limits import GatewayLimits, RateLimiter, effective, json_depth, json_size
+from mcpgw.dataplane.admission import (
+    AdmissionStore,
+    AdmissionUnavailable,
+    MemoryAdmissionStore,
+    Refusal,
+    Scope,
+)
+from mcpgw.dataplane.limits import GatewayLimits, Rate, effective, json_depth, json_size
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import Principal, principal_from
 from mcpgw.policy.pdp import Decision, PolicyDecisionPoint
@@ -40,6 +47,7 @@ ERR_UPSTREAM = -32002
 ERR_UNAUTHENTICATED = -32001
 ERR_RATE_LIMITED = -32004
 ERR_LIMIT = -32005  # payload size / depth limits (POL-006)
+ERR_UNAVAILABLE = -32007  # a gateway dependency (limit store) is down (POL-013)
 # Architecture D6: the upstream needs a server-to-client request (elicitation, roots, ...)
 # that the gateway does not bridge in R1.
 ERR_UNBRIDGEABLE = -32006
@@ -60,7 +68,7 @@ class GatewayDeps:
     # (server, tool, live hash) already reported as drifted by this process.
     drift_reported: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
     limits: GatewayLimits = field(default_factory=GatewayLimits)
-    limiter: RateLimiter = field(default_factory=RateLimiter)
+    admission: AdmissionStore = field(default_factory=MemoryAdmissionStore)
     # (server, exposed name, problem) already reported as a collision by this process.
     collisions_reported: set[tuple[str, str, str]] = field(
         default_factory=set[tuple[str, str, str]]
@@ -69,6 +77,8 @@ class GatewayDeps:
 
 SUSPENDED = "mcpgw.suspended"
 RATE_LIMITED = "mcpgw.rate_limited"
+QUOTA_EXCEEDED = "mcpgw.quota_exceeded"
+STORE_UNAVAILABLE = "mcpgw.limit_store_unavailable"
 COLLISION = "mcpgw.tool_collision"
 UNBRIDGEABLE = "mcpgw.unbridgeable"
 
@@ -217,7 +227,7 @@ def _required_capabilities(data: Any) -> list[str]:
 def build_server(deps: GatewayDeps) -> Server[Any]:
     sep = deps.separator
 
-    def require_principal(method: str, ctx: ServerRequestContext[Any]) -> Principal:
+    async def require_principal(method: str, ctx: ServerRequestContext[Any]) -> Principal:
         principal = principal_from(get_access_token(), deps.registry())
         if principal is None:
             deps.audit.emit(
@@ -248,45 +258,123 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 f"Denied by policy {SUSPENDED}: agent is suspended",
                 data={"policy_id": SUSPENDED, "reason": "agent is suspended"},
             )
-        limited = deps.limiter.check([(("agent", principal.agent.name), deps.limits.agent_rate)])
-        if limited is not None:
-            rate_limited(method, ctx, principal, limited, server=None, tool=None)
+        # POL-005: every request of an agent (listing included) shares one bucket.
+        agent_rate = deps.limits.agent_rate
+        await admit(
+            method,
+            ctx,
+            principal,
+            [Scope("agent", ("agent", principal.agent.name), (agent_rate,) if agent_rate else ())],
+            server=None,
+            tool=None,
+        )
         return principal
 
-    def rate_limited(
+    async def admit(
         method: str,
         ctx: ServerRequestContext[Any],
         principal: Principal,
-        limited: tuple[str, float],
+        scopes: list[Scope],
         *,
         server: str | None,
         tool: str | None,
+        weight: int = 1,
+        event: AuditEvent | None = None,
     ) -> None:
-        key, retry_after = limited
-        deps.audit.emit(
-            AuditEvent(
+        """POL-010: all scopes or none. Refusals are audited (POL-013, NFR-SCAL-005)."""
+        scopes = [s for s in scopes if s.active]
+        if not scopes:
+            return
+        try:
+            refusal = await deps.admission.admit(scopes, weight)
+        except AdmissionUnavailable as exc:
+            detail = {"store_error": str(exc)}
+            if event is not None:
+                event.detail.update(detail)
+            emit_refusal(
+                method,
+                ctx,
+                principal,
+                event,
+                server,
+                tool,
+                STORE_UNAVAILABLE,
+                "limit_store_unavailable",
+                detail,
+                decision="error",
+            )
+            raise MCPError(
+                ERR_UNAVAILABLE,
+                "Gateway limit store unavailable; the call was not admitted",
+                data={"policy_id": STORE_UNAVAILABLE, "request_id": _request_id(ctx)},
+            ) from None
+        if refusal is not None:
+            rate_limited(method, ctx, principal, refusal, server=server, tool=tool, event=event)
+
+    def emit_refusal(
+        method: str,
+        ctx: ServerRequestContext[Any],
+        principal: Principal,
+        event: AuditEvent | None,
+        server: str | None,
+        tool: str | None,
+        policy_id: str,
+        error_code: str,
+        detail: dict[str, Any],
+        *,
+        decision: str = "deny",
+    ) -> None:
+        if event is None:
+            event = AuditEvent(
                 method=method,
-                decision="deny",
+                decision=decision,
                 request_id=_request_id(ctx),
                 trace_id=_trace_id(ctx),
                 agent_id=principal.client_id,
                 agent_name=principal.agent.name,
                 server=server,
                 tool=tool,
-                policy_id=RATE_LIMITED,
-                error_code="rate_limited",
-                detail={"limit": key, "retry_after_seconds": retry_after},
             )
+        event.decision = decision
+        event.policy_id = policy_id
+        event.error_code = error_code
+        event.detail.update(detail)
+        deps.audit.emit(event)
+
+    def rate_limited(
+        method: str,
+        ctx: ServerRequestContext[Any],
+        principal: Principal,
+        refusal: Refusal,
+        *,
+        server: str | None,
+        tool: str | None,
+        event: AuditEvent | None = None,
+    ) -> None:
+        policy_id = RATE_LIMITED if refusal.kind == "rate" else QUOTA_EXCEEDED
+        data: dict[str, Any] = {
+            "policy_id": policy_id,
+            "scope": refusal.scope,
+            "limit": refusal.limit,
+            "retry_after_seconds": refusal.retry_after_seconds,
+        }
+        emit_refusal(
+            method,
+            ctx,
+            principal,
+            event,
+            server,
+            tool,
+            policy_id,
+            "rate_limited" if refusal.kind == "rate" else "quota_exceeded",
+            {**data, "key": refusal.key},
         )
+        what = "Rate limit" if refusal.kind == "rate" else "Quota"
         raise MCPError(
             ERR_RATE_LIMITED,
-            f"Rate limit exceeded ({key}); retry after {retry_after}s",
-            data={
-                "policy_id": RATE_LIMITED,
-                "limit": key,
-                "retry_after_seconds": retry_after,
-                "request_id": _request_id(ctx),
-            },
+            f"{what} exceeded ({refusal.scope} {refusal.limit}); "
+            f"retry after {refusal.retry_after_seconds}s",
+            data={**data, "request_id": _request_id(ctx)},
         )
 
     def stamp(tool: types.Tool, server: UpstreamServer, exposed: str) -> types.Tool:
@@ -303,7 +391,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
         started = time.perf_counter()
-        principal = require_principal("tools/list", ctx)
+        principal = await require_principal("tools/list", ctx)
         rid = _request_id(ctx)
         reg = deps.registry()
         scoped = endpoint_scope(ctx)
@@ -382,7 +470,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
         started = time.perf_counter()
-        principal = require_principal("tools/call", ctx)
+        principal = await require_principal("tools/call", ctx)
         rid = _request_id(ctx)
         reg = deps.registry()
         exposed = params.name
@@ -436,7 +524,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 data={"policy_id": SUSPENDED, "reason": f"{what} is suspended", "request_id": rid},
             )
 
-        # POL-005: per agent and server, then per tool (manifest overrides gateway defaults).
+        # Limits that apply to this tool (manifest values tighten gateway defaults).
         server_rate, tool_limits = effective(
             server.limits,
             upstream_tool,
@@ -444,17 +532,6 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             max_request_bytes=deps.limits.max_request_bytes,
             max_response_bytes=deps.limits.max_response_bytes,
         )
-        agent = principal.agent.name
-        limited = deps.limiter.check(
-            [
-                (("agent", agent, "server", alias), server_rate or deps.limits.agent_server_rate),
-                (("agent", agent, "tool", alias, upstream_tool), tool_limits.rate_per_agent),
-            ]
-        )
-        if limited is not None:
-            event.decision = "deny"
-            rate_limited("tools/call", ctx, principal, limited, server=alias, tool=upstream_tool)
-
         # POL-006: argument size and nesting before anything is forwarded.
         arguments = params.arguments or {}
         size = json_size(arguments)
@@ -525,6 +602,50 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     "request_id": rid,
                 },
             )
+
+        # POL-005 / POL-010 / POL-011: admission runs only after an allow, so a denied call
+        # never uses up quota; all scopes are checked and debited together.
+        destructive = _is_destructive(server, tool_def, upstream_tool)
+        agent = principal.agent.name
+        lim = deps.limits
+        scopes = [
+            Scope(
+                "agent+server",
+                ("agent", agent, "server", alias),
+                _rates(lim.agent_server_rate, server_rate),
+            ),
+            Scope(
+                "agent+tool",
+                ("agent", agent, "tool", alias, upstream_tool),
+                _rates(tool_limits.rate_per_agent),
+            ),
+            Scope("server", ("server", alias), _rates(tool_limits.rate_total)),
+            Scope(
+                "agent",
+                ("agent", agent, "calls"),
+                per_hour=lim.agent_calls_per_hour,
+                per_day=lim.agent_calls_per_day,
+            ),
+        ]
+        if destructive:
+            scopes.append(
+                Scope(
+                    "agent+destructive",
+                    ("agent", agent, "destructive"),
+                    per_hour=lim.destructive_calls_per_hour,
+                    per_day=lim.destructive_calls_per_day,
+                )
+            )
+        await admit(
+            "tools/call",
+            ctx,
+            principal,
+            scopes,
+            server=alias,
+            tool=upstream_tool,
+            weight=tool_limits.weight,
+            event=event,
+        )
 
         try:
             with anyio.fail_after(tool_limits.timeout_seconds):
@@ -615,3 +736,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         on_list_tools=on_list_tools,
         on_call_tool=on_call_tool,
     )
+
+
+def _rates(*rates: Rate | None) -> tuple[Rate, ...]:
+    return tuple(r for r in rates if r is not None)

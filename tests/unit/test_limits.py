@@ -12,7 +12,7 @@ import mcp_types as types
 import pytest
 from mcp.shared.exceptions import MCPError
 
-from mcpgw.dataplane.limits import Rate, RateLimiter, effective, json_depth
+from mcpgw.dataplane.limits import Rate, effective, json_depth
 from mcpgw.registry.static import Registry
 from tests.conftest import Issuer, make_registry, make_upstream, running_gateway
 
@@ -20,43 +20,13 @@ pytestmark = pytest.mark.anyio
 SCOPED_URL = "http://gateway.test/servers/mslearn/mcp"
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
 @pytest.mark.req("POL-005")
-def test_rate_parse_and_token_bucket() -> None:
+def test_rate_parse() -> None:
     assert Rate.parse("60/min") == Rate(60, 60.0)
     assert str(Rate.parse(" 5 / s ")) == "5/s"
     for bad in ("0/min", "ten/min", "5/day", ""):
         with pytest.raises(ValueError):
             Rate.parse(bad)
-
-    clock = Clock()
-    rl = RateLimiter(clock=clock)
-    two_per_sec = Rate.parse("2/s")
-    key = (("agent", "a"), two_per_sec)
-    assert rl.check([key]) is None and rl.check([key]) is None  # burst of 2
-    limited = rl.check([key])
-    assert limited is not None and limited[0] == "agent/a" and 0 < limited[1] <= 0.5
-    clock.now += 0.5  # one token back
-    assert rl.check([key]) is None
-    assert rl.check([key]) is not None
-
-
-@pytest.mark.req("POL-005")
-def test_rate_check_is_all_or_nothing() -> None:
-    rl = RateLimiter(clock=Clock())
-    wide, narrow = Rate.parse("10/s"), Rate.parse("1/s")
-    assert rl.check([(("a",), wide), (("t",), narrow)]) is None
-    # The narrow bucket is empty: the wide one must not be charged for the refused call.
-    for _ in range(5):
-        assert rl.check([(("a",), wide), (("t",), narrow)]) is not None
-    assert all(rl.check([(("a",), wide)]) is None for _ in range(9))
 
 
 @pytest.mark.req("POL-006")
@@ -146,7 +116,7 @@ async def test_rate_limited_agent_gets_jsonrpc_error_and_audit(issuer: Issuer) -
         assert exc.value.code == -32004
         data: dict[str, Any] = exc.value.data  # type: ignore[assignment]
         assert data["policy_id"] == "mcpgw.rate_limited"
-        assert data["limit"] == "agent/agent-sample-lab/server/mslearn"
+        assert (data["scope"], data["limit"]) == ("agent+server", "2/min")
         assert data["retry_after_seconds"] > 0
         denied = [e for e in gw.audit.events if e.policy_id == "mcpgw.rate_limited"]
         assert len(denied) == 1 and denied[0].decision == "deny"
@@ -161,7 +131,7 @@ async def test_per_agent_rate_covers_listing(issuer: Issuer) -> None:
             await c.list_tools()
             with pytest.raises(MCPError) as exc:
                 await c.list_tools()
-        assert exc.value.data["limit"] == "agent/agent-sample-lab"  # type: ignore[index]
+        assert exc.value.data["scope"] == "agent"  # type: ignore[index]
 
 
 @pytest.mark.req("POL-006")

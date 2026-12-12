@@ -149,7 +149,7 @@ Each request passes through ordered stages. A stage can short-circuit with an MC
 3. **Authentication.** Validate the bearer token (issuer, audience = gateway resource URI, signature, expiry, tenant). Resolve the **principal**: human user, agent (workload identity, possibly acting on behalf of a user), or service. Unauthenticated requests get `401` with `WWW-Authenticate` pointing to the gateway's protected-resource metadata [Spec: authorization].
 4. **Context enrichment.** Attach principal attributes (groups, app roles, agent ID, on-behalf-of user, device/CA claims), target server and tool metadata from the catalog (owner, data classification, risk tier, approval state).
 5. **Authorization (PEP → PDP).** Ask the PDP: *can principal P perform action A (e.g. `tools/call`) on resource R (server/tool/resource/prompt) with context C?* Decision includes obligations (redact fields, require human confirmation, rate class, log level).
-6. **Rate limiting and quotas.** Per principal, per tool, per server, per tenant; token bucket in Redis. Concurrency bulkhead per upstream.
+6. **Admission (rate limits, quotas, concurrency).** Runs only after an allow from the PDP. One all-or-nothing check over every applicable scope against the shared limit store, then a concurrency lease (section 3.3).
 7. **Routing.** Resolve namespaced tool name to upstream server and version; choose healthy endpoint; apply circuit breaker.
 8. **Input guardrails.** Validate arguments against the pinned `inputSchema`; optional DLP and prompt-injection scanning on arguments.
 9. **Credential brokering.** Obtain the upstream credential for this server and principal (section 6.3). Never forward the inbound token.
@@ -169,6 +169,39 @@ Each request passes through ordered stages. A stage can short-circuit with an MC
 | **Health and drift monitor** | Periodically calls `server/discover` and list methods on each upstream; detects tool-definition drift (hash change) and quarantines changed tools until re-approved. |
 
 ---
+
+### 3.3 Traffic control (POL-005, POL-010..013, NFR-SCAL-005, NFR-AVAIL-006)
+
+Added 2026-12-12 after the requirements review in Collab task 01M9MGWK. Status: M3 has per-replica token buckets; everything else here is M6 work.
+
+**Layers, cheapest first.**
+
+| Layer | Where | What | Refusal |
+|---|---|---|---|
+| Abuse limits | HTTP middleware, before auth and parsing | body size (done), request rate per source IP (R2, at the edge) | HTTP 413 / 429 + `Retry-After` |
+| Authorization | OPA (PDP) | who may call what | `-32003` |
+| Admission | gateway (PEP), after allow | rates, quotas, concurrency | `-32004`, or `-32007` if the store is down |
+| Upstream protection | gateway, around the call | timeout, circuit breaker | `-32002` |
+
+**Admission algorithm.** Build the scope list for the call (gateway, agent, agent+server, agent+server+tool, server, destructive), each with its rate (token bucket), quotas (hour and day, fixed UTC windows) and weight. In one store operation: read every key, refuse if any key would go over, otherwise debit every key. Nothing is debited on refusal. The refusal names the first scope that refused and the longest wait among the refusing scopes.
+
+**Store.** An `AdmissionStore` port with three back ends, like the session `StateStore`:
+
+- *memory*: tests and single-replica only. The app refuses to start with it when `MCPGW_DATAPLANE_REPLICAS` is greater than 1, and the lab Terraform sets that variable from `max_replicas`.
+- *PostgreSQL* (R1 lab, owner decision 2026-12-12): one transaction locks the scope rows in sorted key order (`SELECT … FOR UPDATE`, which rules out deadlocks), checks them and updates them. Buckets are stored as GCRA "theoretical arrival time", one timestamp per key. Quotas are `(key, window_start, used)`. Leases are rows with `request_id` and `expires_at`. Expired rows are purged on write.
+- *Redis* (R2): one Lua script per admission. All keys of one call share a hash tag on the agent so the script stays in one cluster slot. The gateway-wide key is the exception (see below).
+
+**Hot keys.** A gateway-wide limit serialises every call on one row or key. In R1 each replica enforces its share (limit ÷ configured replicas), declared approximate in audit and docs. Per-agent hard caps are exact.
+
+**Concurrency leases.** Acquired after the rate check, in the same transaction; released in a `finally` block by request ID, which is idempotent, so a double release is harmless. The TTL is the tool timeout plus a margin. A crashed replica's leases expire after their TTL, and the upstream may still be working at that moment; this is the accepted gap.
+
+**Store outage (NFR-SCAL-005).** Fail closed (`-32007`) for quotas, concurrency and destructive tools. An opt-in `degraded: local-buckets` per server keeps non-destructive calls flowing on per-replica buckets, and every such call is audited with `admission: degraded`.
+
+**Circuit breaker (NFR-AVAIL-006).** One per upstream server, per replica in R1. It counts transport errors, timeouts, HTTP 5xx and 429 over a rolling window, opens on a threshold, cools down (at least the upstream's `Retry-After`), then lets a bounded number of half-open probes through. Tool errors (`isError`, JSON-RPC errors from the tool) do not count. The kill switch (LIFE-003) and auto-suspension (OBS-003) are governance states and stay separate.
+
+**Audit and metrics.** Each request has one decision event and, if admitted, one completion event, correlated by `request_id` and `trace_id` (AUD-001). Refusals record the scope, limit, usage-after and snapshot revision, never arguments or tokens. Metrics follow OBS-006.
+
+**Not covered in R1.** Adaptive throttling (NFR-AVAIL-007), per-task budgets (they need a verified task identity), tenant/user/client scopes, quotas consistent across regions (R3), and the 2,000 req/s load test (R2, DEC-09).
 
 ## 4. Registry and discovery
 
@@ -500,7 +533,7 @@ The full topology above is the target. For the first lab release the following a
 |---|---|---|---|
 | Azure Firewall egress allow-list | Egress allow-list enforced **in the gateway's outbound HTTP client** (per-server host list from the registry, private/link-local ranges blocked, SEC-003) | A compromised container could bypass an app-level control | Before any non-public data flows, or R2 |
 | Event Hubs audit stream | Audit events go to Application Insights / Log Analytics through OpenTelemetry, with a hash chain kept in PostgreSQL and a daily export to an immutable (WORM) blob container | No streaming fan-out to other consumers | SIEM integration or > 1 consumer |
-| Azure Managed Redis | Not deployed in M1–M3 (single data-plane replica, in-process state behind a `StateStore` port); added in M5 when 2025-era session emulation must survive scale-out | Single replica, no HA | Second replica or session bridging work |
+| Azure Managed Redis | Not deployed. Shared state (2025-era sessions since M5; limits, quotas and leases from M6) lives in the lab PostgreSQL behind the `StateStore` / `AdmissionStore` ports (owner decision 2026-12-12). The in-process store only runs with one replica | Database load from admission; gateway-wide limits approximate | Measured store latency or load beyond the PostgreSQL back end, or the R2 target (DEC-09) |
 | Private endpoints for PostgreSQL / Key Vault | Public endpoints with Entra-only auth and firewall rules limited to the Container Apps environment and the deployment workstation | Larger network surface | Any internal MCP server with real data |
 | App Gateway WAF / Front Door | ACA ingress with IP restrictions | No WAF rules | Exposure beyond known agent hosts |
 

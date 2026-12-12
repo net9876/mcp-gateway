@@ -125,6 +125,11 @@
           "type": "string",
           "pattern": "^\\s*\\d+\\s*/\\s*(s|sec|second|min|minute|h|hour)\\s*$"
         },
+        "rate_total": {
+          "type": "string",
+          "description": "All agents together on this server (upstream protection, POL-005).",
+          "pattern": "^\\s*\\d+\\s*/\\s*(s|sec|second|min|minute|h|hour)\\s*$"
+        },
         "timeout_seconds": {
           "type": "number",
           "exclusiveMinimum": 0,
@@ -147,6 +152,12 @@
               "rate_per_agent": {
                 "type": "string",
                 "pattern": "^\\s*\\d+\\s*/\\s*(s|sec|second|min|minute|h|hour)\\s*$"
+              },
+              "weight": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000,
+                "description": "Units of rate and quota one call consumes (POL-010 e)."
               },
               "timeout_seconds": {
                 "type": "number",

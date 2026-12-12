@@ -28,6 +28,7 @@ from mcpgw.app import create_app
 from mcpgw.audit.events import MemorySink
 from mcpgw.config import Settings
 from mcpgw.credentials.store import SecretCache
+from mcpgw.dataplane.admission import AdmissionStore
 from mcpgw.policy.pdp import Decision
 from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer
 from mcpgw.sessions.store import StateStore
@@ -273,6 +274,7 @@ async def running_gateway(
     real_network: bool = False,
     secrets: SecretCache | None = None,
     state_store: StateStore | None = None,
+    admission_store: AdmissionStore | None = None,
     **settings_overrides: Any,
 ) -> AsyncIterator[Harness]:
     audit = MemorySink()
@@ -300,6 +302,7 @@ async def running_gateway(
         jwks_fetcher=fetch_jwks,
         secrets=secrets,
         state_store=state_store,
+        admission_store=admission_store,
         upstream_transport=None
         if real_network
         else (lambda: httpx2.ASGITransport(app=upstream.app)),
