@@ -1,6 +1,6 @@
-# MiniBank lab deployment of the gateway. M1: Entra objects only.
-# Compute (Container Apps, PostgreSQL, Key Vault, ACR) is added in M4 in rg-minibank-lab,
-# which is owned by the MiniBank stack and will only be read through data sources.
+# MiniBank lab deployment of the gateway: Entra objects (M1) and the Azure runtime (M4) in
+# rg-minibank-lab. The resource group, Log Analytics and Application Insights belong to the
+# MiniBank stack and are only read through data sources: nothing here changes them.
 
 terraform {
   required_version = ">= 1.10, < 2.0"
@@ -13,6 +13,10 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.7"
     }
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "~> 4.81"
+    }
   }
   # Values come from a git-ignored backend.local.hcl (same storage pattern as MiniBank,
   # separate key: mcp-gateway/minibank-lab.tfstate). See backend.hcl.example.
@@ -21,7 +25,72 @@ terraform {
 
 provider "azuread" {}
 
+provider "azurerm" {
+  features {
+    key_vault {
+      purge_soft_delete_on_destroy    = true # DEC-08: destroy/redeploy reuses the name
+      recover_soft_deleted_key_vaults = false
+    }
+  }
+}
+
+variable "image_tag" {
+  description = "Image tag in the gateway ACR at creation (scripts/lab-deploy.ps1 builds it first)."
+  type        = string
+  default     = "bootstrap"
+}
+
+variable "allowed_ip_ranges" {
+  description = "CIDRs of agent hosts allowed to reach the gateway. Empty = open (Entra still required)."
+  type        = list(string)
+  default     = []
+}
+
+variable "admin_ip_ranges" {
+  description = "Operator CIDRs allowed to reach PostgreSQL directly."
+  type        = list(string)
+  default     = []
+}
+
+variable "budget_amount" {
+  description = "Monthly budget for the gateway resources; null until decided (DEC-11)."
+  type        = number
+  default     = null
+}
+
+variable "budget_contact_emails" {
+  type    = list(string)
+  default = []
+}
+
+variable "github_repository" {
+  description = "owner/name of the repository whose deploy-lab workflow may deploy (OIDC)."
+  type        = string
+  default     = "net9876/mcp-gateway"
+}
+
 data "azuread_client_config" "current" {}
+
+data "azuread_user" "deployer" {
+  object_id = data.azuread_client_config.current.object_id
+}
+
+# --- MiniBank-owned, read only -----------------------------------------------------------
+
+data "azurerm_resource_group" "lab" {
+  name = "rg-minibank-lab"
+}
+
+data "azurerm_log_analytics_workspace" "minibank" {
+  name                = "log-minibank-bd8c986a874d"
+  resource_group_name = data.azurerm_resource_group.lab.name
+}
+
+resource "random_string" "suffix" {
+  length  = 6
+  upper   = false
+  special = false
+}
 
 module "entra" {
   source           = "../../modules/entra_apps"
@@ -51,4 +120,59 @@ output "gateway_scope" {
 
 output "agent_client_ids" {
   value = module.entra.agent_client_ids
+}
+
+module "lab" {
+  source                     = "../../modules/lab_platform"
+  name_suffix                = random_string.suffix.result
+  location                   = data.azurerm_resource_group.lab.location
+  resource_group_name        = data.azurerm_resource_group.lab.name
+  create_resource_group      = false
+  log_analytics_workspace_id = data.azurerm_log_analytics_workspace.minibank.id
+  tenant_id                  = data.azuread_client_config.current.tenant_id
+  gateway_client_id          = module.entra.gateway_client_id
+  agent_client_ids           = module.entra.agent_client_ids
+  image_tag                  = var.image_tag
+  everything_image           = "docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498"
+  allowed_ip_ranges          = var.allowed_ip_ranges
+  admin_ip_ranges            = var.admin_ip_ranges
+  deployer_object_id         = data.azuread_client_config.current.object_id
+  deployer_principal_name    = data.azuread_user.deployer.user_principal_name
+  budget_amount              = var.budget_amount
+  budget_contact_emails      = var.budget_contact_emails
+}
+
+module "deploy_oidc" {
+  source                       = "../../modules/github_deploy"
+  app_name                     = "mcpgw-deploy-github"
+  owner_object_ids             = [data.azuread_client_config.current.object_id]
+  github_repository            = var.github_repository
+  github_environment           = "lab"
+  acr_id                       = module.lab.acr_id
+  container_app_ids            = module.lab.container_app_ids
+  container_app_environment_id = module.lab.container_app_environment_id
+}
+
+output "gateway_url" {
+  value = module.lab.gateway_url
+}
+
+output "lab" {
+  description = "Names the lab scripts and the deploy-lab workflow use."
+  value = {
+    resource_group   = module.lab.resource_group_name
+    acr_name         = module.lab.acr_name
+    acr_login_server = module.lab.acr_login_server
+    key_vault_name   = module.lab.key_vault_name
+    postgres_server  = module.lab.postgres_server_name
+    postgres_fqdn    = module.lab.postgres_fqdn
+    dataplane_app    = module.lab.dataplane_app
+    controlplane_app = module.lab.controlplane_app
+    gateway_identity = module.lab.gateway_identity_name
+  }
+}
+
+output "deploy_client_id" {
+  description = "AZURE_CLIENT_ID for the deploy-lab workflow (GitHub environment 'lab')."
+  value       = module.deploy_oidc.client_id
 }

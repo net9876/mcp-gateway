@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import cached_property
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -56,6 +57,14 @@ class Settings(BaseSettings):
         default=None,
         description="Registry database, e.g. postgresql+asyncpg://user@host/db. "
         "Unset = file registry only (M1 mode).",
+    )
+    database_entra_auth: bool = Field(
+        default=False,
+        description="Sign in to PostgreSQL with an Entra token (managed identity), no password.",
+    )
+    role: Literal["all", "dataplane", "controlplane"] = Field(
+        default="all",
+        description="dataplane: /mcp only; controlplane: admin API and drift monitor; all: both.",
     )
     apply_on_start: bool = Field(
         default=True,

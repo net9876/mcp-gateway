@@ -1,0 +1,12 @@
+# Allow-list: only what docker/Dockerfile and docker/opa.Dockerfile need. Everything else
+# (.env with agent secrets, Terraform backend config and state, .venv, drafts) never
+# leaves the machine: az acr build uploads this context to Azure.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!registry/
+!policies/
+**/__pycache__
+**/*.pyc

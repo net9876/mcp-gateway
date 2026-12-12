@@ -1,0 +1,138 @@
+variable "name_suffix" {
+  description = "Lowercase alphanumeric suffix for globally unique names (ACR, Key Vault, PostgreSQL)."
+  type        = string
+  validation {
+    condition     = can(regex("^[a-z0-9]{4,10}$", var.name_suffix))
+    error_message = "name_suffix must be 4-10 lowercase letters or digits."
+  }
+}
+
+variable "location" {
+  type = string
+}
+
+variable "resource_group_name" {
+  type = string
+}
+
+variable "create_resource_group" {
+  description = "true for a fresh subscription; false when the group exists and belongs to another stack (MiniBank)."
+  type        = bool
+  default     = false
+}
+
+variable "log_analytics_workspace_id" {
+  description = "Existing workspace for Container Apps logs. null = create one with the gateway."
+  type        = string
+  default     = null
+}
+
+variable "tenant_id" {
+  type = string
+}
+
+variable "gateway_client_id" {
+  description = "Client ID of the gateway's Entra resource app (token audience)."
+  type        = string
+}
+
+variable "agent_client_ids" {
+  description = "Agent name => Entra client ID; becomes MCPGW_<NAME>_CLIENT_ID for client_id_env in registry/agents."
+  type        = map(string)
+  default     = {}
+}
+
+variable "image_tag" {
+  description = "Tag of mcpgw and mcpgw-opa in the gateway ACR, used when the apps are created. Later rollouts (deploy-lab workflow) change images outside Terraform."
+  type        = string
+}
+
+variable "everything_image" {
+  description = "Image for the server-everything fixture (pin by digest)."
+  type        = string
+}
+
+variable "allowed_ip_ranges" {
+  description = "CIDRs allowed to reach the data plane (known agent hosts). Empty = no IP restriction."
+  type        = list(string)
+  default     = []
+}
+
+variable "admin_ip_ranges" {
+  description = "CIDRs allowed to reach PostgreSQL directly (operators running mcpgw db / suspend). Azure services are always allowed."
+  type        = list(string)
+  default     = []
+}
+
+variable "deployer_object_id" {
+  description = "Object ID of the person deploying: Key Vault Secrets Officer and PostgreSQL Entra admin."
+  type        = string
+}
+
+variable "deployer_principal_name" {
+  description = "UPN (users) or display name (service principals) of the deployer, for the PostgreSQL Entra admin."
+  type        = string
+}
+
+variable "deployer_principal_type" {
+  type    = string
+  default = "User"
+  validation {
+    condition     = contains(["User", "ServicePrincipal", "Group"], var.deployer_principal_type)
+    error_message = "deployer_principal_type must be User, ServicePrincipal or Group."
+  }
+}
+
+variable "postgres_version" {
+  type    = string
+  default = "18"
+}
+
+variable "postgres_sku" {
+  type    = string
+  default = "B_Standard_B1ms"
+}
+
+variable "postgres_storage_mb" {
+  type    = number
+  default = 32768
+}
+
+variable "dataplane_min_replicas" {
+  description = "0 = scale to zero when idle (lab). Kill-switch propagation then starts at the first request."
+  type        = number
+  default     = 0
+}
+
+variable "dataplane_max_replicas" {
+  type    = number
+  default = 3
+}
+
+variable "controlplane_min_replicas" {
+  description = "1 keeps the drift monitor running; 0 saves cost (drifted tools are still hidden at list time)."
+  type        = number
+  default     = 0
+}
+
+variable "budget_amount" {
+  description = "Monthly budget in the billing currency for resources tagged component=mcp-gateway. null = no budget (DEC-11: set after reviewing docs/cost-estimate.md)."
+  type        = number
+  default     = null
+}
+
+variable "budget_contact_emails" {
+  type    = list(string)
+  default = []
+}
+
+variable "budget_start_date" {
+  description = "First day of a month, RFC 3339. Only used when budget_amount is set."
+  type        = string
+  default     = "2026-12-01T00:00:00Z"
+}
+
+variable "tags" {
+  type    = map(string)
+  default = {}
+}

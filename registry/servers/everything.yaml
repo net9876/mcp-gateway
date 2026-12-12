@@ -8,10 +8,10 @@ packages:
   - registryType: npm
     identifier: "@modelcontextprotocol/server-everything"
     version: 2.4.1
-    transport: {type: streamable-http, url: "http://everything:3001/mcp"}
+    transport: {type: streamable-http, url: "http://everything/mcp"}
 remotes:
   - type: streamable-http
-    url: http://everything:3001/mcp   # docker compose service name
+    url: http://everything/mcp   # compose service / Container App name, port 80
 _meta:
   io.github.net9876.mcpgw/gateway:
     alias: everything

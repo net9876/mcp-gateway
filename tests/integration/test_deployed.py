@@ -1,0 +1,80 @@
+"""M4 acceptance: M1-M3 behaviour against the deployed gateway, with real Entra tokens.
+
+Skipped unless set (environment or git-ignored .env):
+  MCPGW_DEPLOYED_URL (terraform output gateway_url), MCPGW_TENANT_ID,
+  ENTRA_GATEWAY_CLIENT_ID, AGENT_SAMPLE_CLIENT_ID, AGENT_SAMPLE_SECRET
+Run with: uv run pytest -m live tests/integration/test_deployed.py
+"""
+
+from __future__ import annotations
+
+import os
+
+import httpx2
+import mcp_types as types
+import pytest
+from dotenv import dotenv_values
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
+
+pytestmark = [pytest.mark.anyio, pytest.mark.live]
+
+ENV = {**{k: v for k, v in dotenv_values(".env").items() if v}, **os.environ}
+NEEDED = [
+    "MCPGW_DEPLOYED_URL",
+    "MCPGW_TENANT_ID",
+    "ENTRA_GATEWAY_CLIENT_ID",
+    "AGENT_SAMPLE_CLIENT_ID",
+    "AGENT_SAMPLE_SECRET",
+]
+if not all(ENV.get(k) for k in NEEDED):
+    pytest.skip("deployed gateway or Entra credentials not configured", allow_module_level=True)
+
+URL = ENV["MCPGW_DEPLOYED_URL"].rstrip("/")
+BASE = URL.removesuffix("/mcp")
+
+
+async def sample_token() -> str:
+    async with httpx2.AsyncClient(timeout=30) as http:
+        r = await http.post(
+            f"https://login.microsoftonline.com/{ENV['MCPGW_TENANT_ID']}/oauth2/v2.0/token",
+            data={
+                "grant_type": "client_credentials",
+                "client_id": ENV["AGENT_SAMPLE_CLIENT_ID"],
+                "client_secret": ENV["AGENT_SAMPLE_SECRET"],
+                "scope": f"api://{ENV['ENTRA_GATEWAY_CLIENT_ID']}/.default",
+            },
+        )
+        r.raise_for_status()
+        return str(r.json()["access_token"])
+
+
+def client(token: str, url: str = URL) -> Client:
+    http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=120)
+    return Client(streamable_http_client(url, http_client=http), mode="auto", cache=None)
+
+
+@pytest.mark.req("IDN-001")
+async def test_anonymous_request_is_challenged() -> None:
+    async with httpx2.AsyncClient(timeout=60) as http:
+        assert (await http.get(f"{BASE}/healthz")).status_code == 200
+        r = await http.post(URL, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert r.status_code == 401
+    assert "resource_metadata" in r.headers.get("www-authenticate", "")
+
+
+@pytest.mark.req("REG-011")
+@pytest.mark.req("SEC-006")
+async def test_sample_agent_end_to_end() -> None:
+    token = await sample_token()
+    async with client(token) as c:
+        names = {t.name for t in (await c.list_tools()).tools}
+        assert {"mslearn.microsoft_docs_search", "deepwiki.read_wiki_structure"} <= names, names
+        result = await c.call_tool("mslearn.microsoft_docs_search", {"query": "Container Apps"})
+        text = "".join(x.text for x in result.content if isinstance(x, types.TextContent))
+        assert not result.is_error and text
+        with pytest.raises(MCPError):
+            await c.call_tool("nosuchserver.tool", {})
+    async with client(token, f"{BASE}/servers/deepwiki/mcp") as c:
+        assert "read_wiki_structure" in {t.name for t in (await c.list_tools()).tools}

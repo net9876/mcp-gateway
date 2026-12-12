@@ -43,6 +43,12 @@ resource "azuread_application" "gateway" {
     requested_access_token_version = 2
   }
 
+  lifecycle {
+    # Managed by azuread_application_identifier_uri below; without this every apply
+    # would remove api://<client-id> again (tokens for that audience would then fail).
+    ignore_changes = [identifier_uris]
+  }
+
   dynamic "app_role" {
     for_each = local.app_roles
     content {

@@ -1,0 +1,59 @@
+output "resource_group_name" {
+  value = local.rg_name
+}
+
+output "gateway_url" {
+  description = "Public MCP endpoint agents use."
+  value       = "https://${local.public_fqdn}/mcp"
+}
+
+output "dataplane_app" {
+  value = azurerm_container_app.dataplane.name
+}
+
+output "controlplane_app" {
+  value = azurerm_container_app.controlplane.name
+}
+
+output "container_app_ids" {
+  value = {
+    dataplane    = azurerm_container_app.dataplane.id
+    controlplane = azurerm_container_app.controlplane.id
+  }
+}
+
+output "container_app_environment_id" {
+  value = azurerm_container_app_environment.this.id
+}
+
+output "acr_name" {
+  value = azurerm_container_registry.this.name
+}
+
+output "acr_id" {
+  value = azurerm_container_registry.this.id
+}
+
+output "acr_login_server" {
+  value = azurerm_container_registry.this.login_server
+}
+
+output "key_vault_name" {
+  value = azurerm_key_vault.this.name
+}
+
+output "postgres_server_name" {
+  value = azurerm_postgresql_flexible_server.this.name
+}
+
+output "postgres_fqdn" {
+  value = azurerm_postgresql_flexible_server.this.fqdn
+}
+
+output "gateway_identity_name" {
+  value = azurerm_user_assigned_identity.gateway.name
+}
+
+output "gateway_identity_client_id" {
+  value = azurerm_user_assigned_identity.gateway.client_id
+}
