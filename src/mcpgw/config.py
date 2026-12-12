@@ -102,10 +102,21 @@ class Settings(BaseSettings):
     max_sessions: int | None = Field(default=10_000, description="memory store only")
     # --- Limits (POL-005, POL-006); manifests can override per server and tool -----------
     rate_limit_per_agent: str | None = Field(
-        default="300/min", description="All requests of one agent, per replica. None = off."
+        default="300/min", description="All requests of one agent. None = off."
     )
     rate_limit_per_agent_server: str | None = Field(
-        default="120/min", description="tools/call of one agent to one server, per replica."
+        default="120/min", description="tools/call of one agent to one server."
+    )
+    # Hard caps per agent in fixed UTC windows; values are examples to set per deployment,
+    # not approved defaults (POL-005). None = no cap.
+    agent_calls_per_hour: int | None = None
+    agent_calls_per_day: int | None = None
+    destructive_calls_per_hour: int | None = None
+    destructive_calls_per_day: int | None = None
+    # Where counters live (ADR 0011). "memory" is refused with more than one replica.
+    admission_store: Literal["memory", "database"] = "memory"
+    dataplane_replicas: int = Field(
+        default=1, ge=1, description="Maximum data-plane replicas (Terraform sets it)."
     )
     max_request_bytes: int = 256 * 1024  # tool arguments, canonical JSON
     max_response_bytes: int = 4 * 1024 * 1024  # tool result, JSON
