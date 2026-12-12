@@ -423,3 +423,76 @@ resource "azurerm_consumption_budget_resource_group" "gateway" {
 }
 
 data "azurerm_client_config" "current" {}
+
+# --- stdio host (PROTO-006, SEC-008) --------------------------------------------------------
+# server-everything over stdio behind the stdio host (registry/servers/everything-stdio.yaml:
+# http://everything-stdio/mcp). Its own identity can only pull images: the stdio server never
+# holds the gateway's database, Key Vault or Entra rights.
+resource "azurerm_user_assigned_identity" "stdio" {
+  name                = "id-mcpgw-stdio-${var.name_suffix}"
+  location            = var.location
+  resource_group_name = local.rg_name
+  tags                = local.tags
+}
+
+resource "azurerm_role_assignment" "stdio_acr_pull" {
+  scope                = azurerm_container_registry.this.id
+  role_definition_name = "AcrPull"
+  principal_id         = azurerm_user_assigned_identity.stdio.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_container_app" "everything_stdio" {
+  name                         = "everything-stdio"
+  resource_group_name          = local.rg_name
+  container_app_environment_id = azurerm_container_app_environment.this.id
+  revision_mode                = "Single"
+  tags                         = local.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.stdio.id]
+  }
+
+  registry {
+    server   = local.acr_server
+    identity = azurerm_user_assigned_identity.stdio.id
+  }
+
+  ingress {
+    external_enabled = false
+    target_port      = 8080
+    transport        = "auto"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 1
+
+    container {
+      name   = "stdio-host"
+      image  = "${local.acr_server}/mcpgw-stdio-everything:${var.image_tag}"
+      cpu    = 0.25
+      memory = "0.5Gi"
+      env {
+        name  = "MCPGW_STDIO_ALLOWED_HOSTS"
+        value = jsonencode(["everything-stdio", "everything-stdio:80"])
+      }
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8080
+        path      = "/healthz"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+
+  depends_on = [azurerm_role_assignment.stdio_acr_pull]
+}

@@ -29,6 +29,7 @@ services:
     depends_on:
       opa: {condition: service_started}
       everything: {condition: service_started}
+      everything-stdio: {condition: service_started}
       postgres: {condition: service_healthy}
   opa:
     image: openpolicyagent/opa:1.23.2
@@ -41,6 +42,18 @@ services:
     command: ["npx", "-y", "@modelcontextprotocol/server-everything@2.4.1", "streamableHttp"]
     environment:
       PORT: "80"
+  everything-stdio:
+    # PROTO-006 / SEC-008: the same test server over stdio, behind the stdio host.
+    build:
+      context: ..
+      dockerfile: docker/stdio-host.Dockerfile
+    environment:
+      MCPGW_STDIO_ALLOWED_HOSTS: '["everything-stdio"]'
+      MCPGW_STDIO_PORT: "80"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
   postgres:
     image: postgres:18
     environment:

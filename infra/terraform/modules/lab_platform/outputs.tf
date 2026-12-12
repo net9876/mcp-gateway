@@ -19,6 +19,7 @@ output "container_app_ids" {
   value = {
     dataplane    = azurerm_container_app.dataplane.id
     controlplane = azurerm_container_app.controlplane.id
+    stdio        = azurerm_container_app.everything_stdio.id
   }
 }
 

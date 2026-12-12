@@ -7,7 +7,7 @@
 . "$PSScriptRoot/lab-common.ps1"
 Initialize-LabTerraform
 $lab = Get-LabOutputs
-foreach ($app in @($lab.dataplane_app, $lab.controlplane_app, 'everything')) {
+foreach ($app in @($lab.dataplane_app, $lab.controlplane_app, 'everything', 'everything-stdio')) {
   az containerapp update -g $lab.resource_group -n $app --min-replicas 0 --max-replicas 1 -o none
 }
 az postgres flexible-server stop -g $lab.resource_group -n $lab.postgres_server -o none

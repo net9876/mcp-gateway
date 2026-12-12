@@ -38,6 +38,7 @@ jobs:
         run: |
           az acr build -r "$ACR" -t "mcpgw:$TAG" -f docker/Dockerfile . --no-logs
           az acr build -r "$ACR" -t "mcpgw-opa:$TAG" -f docker/opa.Dockerfile . --no-logs
+          az acr build -r "$ACR" -t "mcpgw-stdio-everything:$TAG" -f docker/stdio-host.Dockerfile . --no-logs
       - name: roll out
         run: |
           server="$(az acr show -n "$ACR" --query loginServer -o tsv)"
@@ -47,6 +48,8 @@ jobs:
             --container-name opa --image "$server/mcpgw-opa:$TAG" -o none
           az containerapp update -g "$RG" -n ca-mcpgw-controlplane \
             --container-name gateway --image "$server/mcpgw:$TAG" -o none
+          az containerapp update -g "$RG" -n everything-stdio \
+            --container-name stdio-host --image "$server/mcpgw-stdio-everything:$TAG" -o none
       - name: smoke test
         run: |
           fqdn="$(az containerapp show -g "$RG" -n ca-mcpgw-dataplane --query properties.configuration.ingress.fqdn -o tsv)"
