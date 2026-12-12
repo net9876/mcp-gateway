@@ -422,7 +422,7 @@ flowchart LR
 ```
 
 - **Event schema:** time, request id, `traceparent`, principal (user/agent/on-behalf-of), client id, method, server, tool, tool definition hash, decision + policy version + reason, obligations applied, upstream status, latency, bytes. Payloads are **not** logged by default; hash or redacted payload logging is an obligation for high-risk tools.
-- **Integrity:** events batched into hash-chained segments written to an immutable (WORM, time-based retention) storage container [Inference]. R1 status: the hash chain is kept in PostgreSQL, and each batch's chain head is also written to Log Analytics (ADR 0012). The daily export to the WORM container is still open (M6e part 2).
+- **Integrity:** events batched into hash-chained segments written to an immutable (WORM, time-based retention) storage container [Inference]. R1 status: the hash chain is kept in PostgreSQL, and each batch's chain head is also written to Log Analytics (ADR 0012). A daily job exports the chain to a blob container with a time-based retention policy, with a manifest per export that `mcpgw audit verify-export` checks without the database (ADR 0012; unlocked retention in the lab).
 - **Retention:** driven by compliance scope in `requirements.md` (for example SOC 2, ISO 27001, GDPR, DORA for financial services) [Guess: confirm which regimes apply to minibank].
 - **Admin actions** (register server, approve tool, change policy) are audited with before/after diffs.
 

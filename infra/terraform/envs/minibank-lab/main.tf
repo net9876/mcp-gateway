@@ -169,6 +169,8 @@ output "lab" {
     dataplane_app    = module.lab.dataplane_app
     controlplane_app = module.lab.controlplane_app
     gateway_identity = module.lab.gateway_identity_name
+    audit_export_job = module.lab.audit_export_job
+    audit_export_url = module.lab.audit_export_url
   }
 }
 

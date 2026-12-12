@@ -22,6 +22,9 @@ locals {
   controlplane = "ca-mcpgw-controlplane"
   domain       = azurerm_container_app_environment.this.default_domain
   public_fqdn  = "${local.dataplane}.${local.domain}"
+  audit_job    = "caj-mcpgw-audit-export"
+
+  audit_export_url = "${azurerm_storage_account.audit.primary_blob_endpoint}${azurerm_storage_container.audit.name}"
 
   agent_env = {
     for name, id in var.agent_client_ids :
@@ -398,6 +401,119 @@ resource "azurerm_container_app" "everything" {
       }
     }
   }
+}
+
+# --- Audit export (AUD-003, ADR 0012) ---------------------------------------------------
+# A daily job exports the audit hash chain from PostgreSQL to a write-once container.
+# The container has a time-based retention policy: blobs can be created and read, never
+# changed or deleted while retained. Lab (DEC-08): the policy stays UNLOCKED, so
+# lab-destroy can still delete the account; production: locked. Nothing uses account
+# keys (the job signs in with Entra), but they stay enabled in the lab because the
+# provider reads queue properties with them; production disables them (ADR 0012).
+
+resource "azurerm_storage_account" "audit" {
+  name                            = "stmcpgw${var.name_suffix}"
+  location                        = var.location
+  resource_group_name             = local.rg_name
+  account_kind                    = "StorageV2"
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  min_tls_version                 = "TLS1_2"
+  https_traffic_only_enabled      = true
+  allow_nested_items_to_be_public = false
+  default_to_oauth_authentication = true
+  local_user_enabled              = false
+  public_network_access_enabled   = true # lab: no VNet (architecture §10.4)
+  tags                            = local.tags
+}
+
+resource "azurerm_storage_container" "audit" {
+  name                  = "audit"
+  storage_account_id    = azurerm_storage_account.audit.id
+  container_access_type = "private"
+}
+
+resource "azurerm_storage_container_immutability_policy" "audit" {
+  storage_container_resource_manager_id = azurerm_storage_container.audit.id
+  immutability_period_in_days           = var.audit_retention_days
+  protected_append_writes_all_enabled   = false
+  locked                                = false # lab (DEC-08); production: true
+}
+
+# The job writes new blobs; the policy, not the role, keeps them from being changed.
+resource "azurerm_role_assignment" "audit_writer" {
+  scope                = azurerm_storage_container.audit.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.gateway.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# The operator runs `mcpgw audit verify-export` from a workstation.
+resource "azurerm_role_assignment" "audit_reader" {
+  scope                = azurerm_storage_container.audit.id
+  role_definition_name = "Storage Blob Data Reader"
+  principal_id         = var.deployer_object_id
+}
+
+resource "azurerm_container_app_job" "audit_export" {
+  name                         = local.audit_job
+  location                     = var.location
+  resource_group_name          = local.rg_name
+  container_app_environment_id = azurerm_container_app_environment.this.id
+  workload_profile_name        = "Consumption"
+  replica_timeout_in_seconds   = 1800
+  replica_retry_limit          = 1
+  tags                         = local.tags
+
+  schedule_trigger_config {
+    cron_expression          = var.audit_export_cron
+    parallelism              = 1
+    replica_completion_count = 1
+  }
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.gateway.id]
+  }
+
+  registry {
+    server   = local.acr_server
+    identity = azurerm_user_assigned_identity.gateway.id
+  }
+
+  template {
+    container {
+      name    = "export"
+      image   = "${local.acr_server}/mcpgw:${var.image_tag}"
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      command = ["mcpgw", "audit", "export"]
+      dynamic "env" {
+        for_each = {
+          MCPGW_DATABASE_URL        = local.common_env.MCPGW_DATABASE_URL
+          MCPGW_DATABASE_ENTRA_AUTH = "true"
+          MCPGW_AZURE_CLIENT_ID     = azurerm_user_assigned_identity.gateway.client_id
+          MCPGW_AUDIT_EXPORT_URL    = local.audit_export_url
+        }
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [template[0].container[0].image] # rolled out like the apps
+  }
+
+  depends_on = [
+    azurerm_role_assignment.acr_pull,
+    azurerm_role_assignment.audit_writer,
+    azurerm_storage_container_immutability_policy.audit,
+    azurerm_postgresql_flexible_server_active_directory_administrator.gateway,
+    azurerm_postgresql_flexible_server_database.mcpgw,
+  ]
 }
 
 # --- Optional budget (DEC-11) -----------------------------------------------------------

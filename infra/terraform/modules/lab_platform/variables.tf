@@ -132,6 +132,22 @@ variable "budget_start_date" {
   default     = "2026-12-01T00:00:00Z"
 }
 
+variable "audit_retention_days" {
+  description = "Time-based retention of the audit export container (WORM). Unlocked in the lab."
+  type        = number
+  default     = 30
+  validation {
+    condition     = var.audit_retention_days >= 1 && var.audit_retention_days <= 146000
+    error_message = "audit_retention_days must be 1-146000."
+  }
+}
+
+variable "audit_export_cron" {
+  description = "When the audit export job runs (UTC). It exports everything recorded before 00:00 UTC."
+  type        = string
+  default     = "30 0 * * *"
+}
+
 variable "tags" {
   type    = map(string)
   default = {}

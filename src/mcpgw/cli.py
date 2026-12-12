@@ -5,6 +5,10 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mcpgw.audit.export import ExportStore
 
 
 def _serve(args: argparse.Namespace) -> int:
@@ -253,17 +257,106 @@ def _audit_verify(args: argparse.Namespace) -> int:
     import anyio
 
     from mcpgw.audit.chain import verify
+    from mcpgw.audit.export import ExportError, export_anchors
     from mcpgw.store.db import make_engine, sessionmaker
 
     async def run() -> dict[str, object]:
+        anchors = list(args.anchor)
+        if args.export:
+            store = _export_store(args.export)
+            try:
+                anchors += await export_anchors(store)
+            finally:
+                await store.aclose()
         engine = make_engine(_database_url(args))
         try:
-            report = await verify(sessionmaker(engine), from_seq=args.from_seq, anchors=args.anchor)
+            report = await verify(sessionmaker(engine), from_seq=args.from_seq, anchors=anchors)
         finally:
             await engine.dispose()
         return asdict(report)
 
-    out = anyio.run(run)
+    try:
+        out = anyio.run(run)
+    except ExportError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2))
+    return 0 if out["ok"] else 1
+
+
+def _export_target(value: str | None) -> str:
+    import os
+
+    target = value or os.environ.get("MCPGW_AUDIT_EXPORT_URL")
+    if not target:
+        raise SystemExit("set MCPGW_AUDIT_EXPORT_URL or pass the export container URL")
+    return str(target)
+
+
+def _export_store(target: str) -> ExportStore:
+    import os
+
+    from mcpgw.audit.export import store_from
+
+    return store_from(target, client_id=os.environ.get("MCPGW_AZURE_CLIENT_ID") or None)
+
+
+def _audit_export(args: argparse.Namespace) -> int:
+    """Export the chain up to the cutoff to write-once storage; exit 1 on a problem."""
+    import json
+    from dataclasses import asdict
+    from datetime import UTC, datetime
+
+    import anyio
+
+    from mcpgw.audit.export import ExportError, export
+    from mcpgw.store.db import make_engine, sessionmaker
+
+    cutoff = None
+    if args.cutoff:
+        cutoff = datetime.fromisoformat(args.cutoff.replace("Z", "+00:00"))
+        if cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=UTC)
+
+    async def run() -> dict[str, object]:
+        store = _export_store(_export_target(args.to))
+        engine = make_engine(_database_url(args))
+        try:
+            return asdict(await export(sessionmaker(engine), store, cutoff=cutoff))
+        finally:
+            await engine.dispose()
+            await store.aclose()
+
+    try:
+        out = anyio.run(run)
+    except ExportError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2))
+    return 0 if out["ok"] else 1
+
+
+def _audit_verify_export(args: argparse.Namespace) -> int:
+    """Recompute an export from its blobs alone (no database); exit 1 when broken."""
+    import json
+    from dataclasses import asdict
+
+    import anyio
+
+    from mcpgw.audit.export import ExportError, verify_export
+
+    async def run() -> dict[str, object]:
+        store = _export_store(_export_target(args.source))
+        try:
+            return asdict(await verify_export(store))
+        finally:
+            await store.aclose()
+
+    try:
+        out = anyio.run(run)
+    except ExportError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(out, indent=2))
     return 0 if out["ok"] else 1
 
@@ -333,8 +426,35 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="SEQ:HASH that must match (from a segment line or an export manifest)",
     )
+    p_av.add_argument(
+        "--export",
+        default=None,
+        metavar="URL_OR_DIR",
+        help="also match every manifest of this export (container URL or directory)",
+    )
     p_av.add_argument("--database-url", default=None)
     p_av.set_defaults(func=_audit_verify)
+    p_ae = aud.add_parser("export", help="export the chain up to the cutoff to WORM storage")
+    p_ae.add_argument(
+        "--to",
+        default=None,
+        metavar="URL_OR_DIR",
+        help="blob container URL or directory (else MCPGW_AUDIT_EXPORT_URL)",
+    )
+    p_ae.add_argument(
+        "--cutoff", default=None, help="ISO time; default: start of the current UTC day"
+    )
+    p_ae.add_argument("--database-url", default=None)
+    p_ae.set_defaults(func=_audit_export)
+    p_ax = aud.add_parser("verify-export", help="recompute an export from its blobs alone")
+    p_ax.add_argument(
+        "source",
+        nargs="?",
+        default=None,
+        metavar="URL_OR_DIR",
+        help="blob container URL or directory (else MCPGW_AUDIT_EXPORT_URL)",
+    )
+    p_ax.set_defaults(func=_audit_verify_export)
     args = parser.parse_args(argv)
     return int(args.func(args))
 
