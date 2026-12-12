@@ -127,8 +127,11 @@ class UpstreamPool:
     async def call_tool(
         self, server: UpstreamServer, tool: str, arguments: dict[str, Any] | None
     ) -> types.CallToolResult:
-        async with self.session(server) as client:
-            return await client.call_tool(tool, arguments)
+        try:
+            async with self.session(server) as client:
+                return await client.call_tool(tool, arguments)
+        except BaseExceptionGroup as group:
+            raise _single_error(group) from group
 
     def invalidate(self, alias: str | None = None) -> None:
         if alias is None:
@@ -142,3 +145,13 @@ class UpstreamPool:
         self._http.clear()
         if self._secrets is not None:
             await self._secrets.aclose()
+
+
+def _single_error(group: BaseExceptionGroup[Any]) -> BaseException:
+    """The SDK's task groups wrap one upstream error in nested exception groups. Return
+    that error so callers can handle it by type (an MCPError keeps its code); a group
+    with several errors, or with a non-Exception, is returned unchanged."""
+    current: BaseException = group
+    while isinstance(current, BaseExceptionGroup) and len(current.exceptions) == 1:  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+        current = current.exceptions[0]  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    return current if isinstance(current, Exception) else group

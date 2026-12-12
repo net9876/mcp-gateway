@@ -21,6 +21,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
 
 from mcpgw.app import create_app
@@ -190,6 +191,12 @@ def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
         args = params.arguments or {}
         if params.name == "slow":  # not listed: for timeout tests
             await anyio.sleep(float(args.get("seconds", 1)))
+        if params.name == "needs_elicitation":  # not listed: architecture D6
+            raise MCPError(
+                -32021,
+                "Cannot request input 'form' (elicitation/create)",
+                data={"requiredCapabilities": {"elicitation": {"form": {}}}},
+            )
         if params.name == "big":  # not listed: for response size tests
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text="x" * int(args.get("size", 1)))]

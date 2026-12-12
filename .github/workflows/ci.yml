@@ -55,6 +55,24 @@ jobs:
           git diff --exit-code docs/traceability.md
       - run: uv run mcpgw manifest validate
 
+  conformance:
+    # M5d: client revision x upstream revision x transport against the pinned
+    # server-everything (Streamable HTTP, SSE, stdio host) and a Python SDK server.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+      - name: install pinned server-everything (lockfile)
+        working-directory: docker/stdio-servers/everything
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - run: uv run pytest -q -m conformance tests/conformance
+
   policy:
     runs-on: ubuntu-latest
     steps:
