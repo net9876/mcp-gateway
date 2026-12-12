@@ -42,6 +42,7 @@ services:
     command: ["npx", "-y", "@modelcontextprotocol/server-everything@2.4.1", "streamableHttp"]
     environment:
       PORT: "80"
+      HOST: "0.0.0.0"   # it listens on loopback by default
   everything-stdio:
     # PROTO-006 / SEC-008: the same test server over stdio, behind the stdio host.
     build:
