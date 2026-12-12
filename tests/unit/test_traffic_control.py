@@ -259,3 +259,33 @@ async def test_ingress_limit_keys_on_the_proxy_appended_address(issuer: Issuer) 
             assert (await post("203.0.113.2")).status_code != 429
             # A forged left-hand entry does not buy a new bucket.
             assert (await post("198.51.100.9, 203.0.113.1")).status_code == 429
+
+
+# --- Time breakdown (NFR-PERF-001) ------------------------------------------------------
+
+
+@pytest.mark.req("NFR-PERF-001")
+@pytest.mark.req("AUD-001")
+async def test_audit_splits_gateway_time_from_upstream_time(issuer: Issuer) -> None:
+    async with running_gateway(issuer) as gw:
+        async with gw.client(issuer.token()) as c:
+            await c.call_tool("mslearn.slow", {"seconds": 0.3})
+        event = next(e for e in gw.audit.events if e.method == "tools/call")
+        t = event.detail["timing_ms"]
+        assert {"policy", "admission", "tool_lookup", "upstream", "total", "gateway"} <= set(t)
+        assert t["upstream"] >= 300
+        assert t["total"] == event.latency_ms
+        assert t["gateway"] == pytest.approx(t["total"] - t["upstream"] - t["tool_lookup"], abs=0.1)
+        assert t["gateway"] < 250  # the 0.3 s sleep is not counted as gateway time
+
+
+@pytest.mark.req("NFR-PERF-001")
+async def test_refused_calls_carry_timing_too(issuer: Issuer) -> None:
+    async with running_gateway(issuer, rate_limit_per_agent_server="1/min") as gw:
+        async with gw.client(issuer.token()) as c:
+            await c.call_tool(SEARCH, {"query": "q"})
+            with pytest.raises(MCPError):
+                await c.call_tool(SEARCH, {"query": "q"})
+        refused = [e for e in gw.audit.events if e.policy_id == "mcpgw.rate_limited"]
+        assert "upstream" not in refused[0].detail["timing_ms"]
+        assert refused[0].detail["timing_ms"]["admission"] >= 0
