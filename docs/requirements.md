@@ -327,7 +327,7 @@ Driven by the MCP security best practices and authorization security considerati
 
 | ID | Requirement | Pri | Rel |
 | --- | --- | --- | --- |
-| OBS-001 | OpenTelemetry traces, metrics and logs for every hop (client → gateway → PDP → upstream), exported to Azure Monitor / Application Insights in R1. | M | R1 |
+| OBS-001 | OpenTelemetry traces, metrics and logs for every hop (client → gateway → PDP → upstream), exported over OTLP to a backend chosen by configuration; the R1 lab uses Grafana Cloud (ADR 0013). | M | R1 |
 | OBS-002 | Standard metrics: requests, errors, latency percentiles per server/tool/client, policy decisions, upstream health, token-exchange latency, protocol revision mix, deprecated-transport usage. | M | R1 |
 | OBS-003 | Per-server **health checks** (synthetic `server/discover`/`initialize` + `tools/list`) with circuit breaking and automatic suspension after configurable failure thresholds. | M | R1 |
 | OBS-004 | Dashboards for owners (their servers), platform (fleet), and security (denials, anomalies). | S | R2 |

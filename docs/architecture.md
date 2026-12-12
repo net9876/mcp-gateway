@@ -418,7 +418,7 @@ flowchart LR
   EH --> SA[(Storage, immutable WORM container)]
   EH --> LA[(Log Analytics / Sentinel)]
   EH --> ADX[(Optional: Azure Data Explorer for long queries)]
-  GW -- OTel traces and metrics --> AI[Application Insights]
+  GW -- OTel traces and metrics, OTLP --> AI[OTLP backend: Grafana Cloud in the lab]
 ```
 
 - **Event schema:** time, request id, `traceparent`, principal (user/agent/on-behalf-of), client id, method, server, tool, tool definition hash, decision + policy version + reason, obligations applied, upstream status, latency, bytes. Payloads are **not** logged by default; hash or redacted payload logging is an obligation for high-risk tools.
@@ -464,7 +464,7 @@ Rough capacity target for the lab [Guess]: 2 replicas × 1 vCPU handle a few hun
 | Policy engine | OPA sidecar in ACA; bundles in Blob Storage or ACR (OCI) | OPA sidecar; or Amazon Verified Permissions (Cedar) |
 | Audit stream | Event Hubs | Kinesis Data Streams / MSK |
 | Audit store | Storage immutable blobs + Log Analytics / Sentinel; ADX optional | S3 Object Lock + CloudWatch Logs / Security Lake; Athena |
-| Observability | Azure Monitor OpenTelemetry, Application Insights | ADOT → CloudWatch / X-Ray |
+| Observability | OpenTelemetry over OTLP (lab: Grafana Cloud, ADR 0013; Azure Monitor through an OTLP collector) | ADOT → CloudWatch / X-Ray |
 | Discovery portal | Azure API Center | none native: self-host (registry API) |
 | Hosted MCP servers | ACA apps, ACA jobs, ACA dynamic sessions, Functions | ECS, Lambda |
 | Content safety | Azure AI Content Safety (Prompt Shields) | Bedrock Guardrails |
@@ -532,7 +532,7 @@ The full topology above is the target. For the first lab release the following a
 | Target component | R1 lab choice | Risk accepted | Upgrade trigger |
 |---|---|---|---|
 | Azure Firewall egress allow-list | Egress allow-list enforced **in the gateway's outbound HTTP client** (per-server host list from the registry, private/link-local ranges blocked, SEC-003) | A compromised container could bypass an app-level control | Before any non-public data flows, or R2 |
-| Event Hubs audit stream | Audit events go to Application Insights / Log Analytics through OpenTelemetry, with a hash chain kept in PostgreSQL and a daily export to an immutable (WORM) blob container | No streaming fan-out to other consumers | SIEM integration or > 1 consumer |
+| Event Hubs audit stream | Audit events go to Log Analytics as stdout JSON lines, with a hash chain kept in PostgreSQL and a daily export to an immutable (WORM) blob container | No streaming fan-out to other consumers | SIEM integration or > 1 consumer |
 | Azure Managed Redis | Not deployed. Shared state (2025-era sessions since M5; limits, quotas and leases from M6) lives in the lab PostgreSQL behind the `StateStore` / `AdmissionStore` ports (owner decision 2026-12-12). The in-process store only runs with one replica | Database load from admission; gateway-wide limits approximate | Measured store latency or load beyond the PostgreSQL back end, or the R2 target (DEC-09) |
 | Private endpoints for PostgreSQL / Key Vault | Public endpoints with Entra-only auth and firewall rules limited to the Container Apps environment and the deployment workstation | Larger network surface | Any internal MCP server with real data |
 | App Gateway WAF / Front Door | ACA ingress with IP restrictions | No WAF rules | Exposure beyond known agent hosts |
@@ -554,7 +554,7 @@ The full topology above is the target. For the first lab release the following a
 | Data | SQLAlchemy 2 (async) + `asyncpg`, Alembic | Registry and control plane |
 | Cache / state | `redis` asyncio client | Sessions, rate limits, decision cache |
 | Events | `azure-eventhub` behind `AuditSink` port | Kinesis adapter later |
-| Observability | OpenTelemetry SDK + `azure-monitor-opentelemetry`, `structlog` | Trace context via `_meta` [Spec] |
+| Observability | OpenTelemetry SDK + OTLP exporter (ADR 0013), `structlog` | Trace context via `_meta` [Spec] |
 | Resilience | `tenacity` (retries), small in-house circuit breaker | |
 | Quality | `uv`, `ruff`, `pyright`, `pytest` + `pytest-asyncio`, `hypothesis`, `schemathesis`, MCP conformance tests | |
 | Packaging | Distroless/slim images, SBOM (`syft`), scan (`trivy`), signed (`cosign`/Notation) | Supply chain |
