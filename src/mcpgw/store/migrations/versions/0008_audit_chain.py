@@ -18,7 +18,7 @@ BIGINT = sa.BigInteger().with_variant(sa.Integer(), "sqlite")
 # owner can still drop the trigger; that takes DDL, which the server logs, and the chain
 # heads already copied to Log Analytics would no longer match (ADR 0012).
 _APPEND_ONLY = (
-    """CREATE FUNCTION mcpgw_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
+    """CREATE OR REPLACE FUNCTION mcpgw_audit_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'audit_record is append-only (%)', TG_OP;
 END $$""",
