@@ -190,6 +190,14 @@ resource "azurerm_container_app_environment" "this" {
   log_analytics_workspace_id = local.law_id
   logs_destination           = "log-analytics"
   tags                       = local.tags
+
+  # Azure creates new environments with this built-in profile; declaring it keeps
+  # Terraform from trying to remove it. Consumption only: no Dedicated profiles, so no
+  # environment management charge (docs/cost-estimate.md).
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
 }
 
 resource "azurerm_container_app" "dataplane" {
@@ -197,6 +205,7 @@ resource "azurerm_container_app" "dataplane" {
   resource_group_name          = local.rg_name
   container_app_environment_id = azurerm_container_app_environment.this.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
   tags                         = local.tags
 
   identity {
@@ -287,6 +296,7 @@ resource "azurerm_container_app" "controlplane" {
   resource_group_name          = local.rg_name
   container_app_environment_id = azurerm_container_app_environment.this.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
   tags                         = local.tags
 
   identity {
@@ -352,6 +362,7 @@ resource "azurerm_container_app" "everything" {
   resource_group_name          = local.rg_name
   container_app_environment_id = azurerm_container_app_environment.this.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
   tags                         = local.tags
 
   ingress {
@@ -447,6 +458,7 @@ resource "azurerm_container_app" "everything_stdio" {
   resource_group_name          = local.rg_name
   container_app_environment_id = azurerm_container_app_environment.this.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
   tags                         = local.tags
 
   identity {
