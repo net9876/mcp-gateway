@@ -34,3 +34,6 @@ crash.log
 
 # stdio host server installs (npm ci; see docker/stdio-servers)
 docker/stdio-servers/*/node_modules/
+
+# local audit export target (mcpgw audit export --to ./audit-export)
+audit-export/

@@ -77,6 +77,8 @@ jobs:
             --container-name gateway --image "${mcpgw}" -o none
           az containerapp update -g "$RG" -n everything-stdio \
             --container-name stdio-host --image "${mcpgw_stdio_everything}" -o none
+          az containerapp job update -g "$RG" -n caj-mcpgw-audit-export \
+            --container-name export --image "${mcpgw}" -o none
       - name: smoke test
         run: |
           fqdn="$(az containerapp show -g "$RG" -n ca-mcpgw-dataplane --query properties.configuration.ingress.fqdn -o tsv)"

@@ -49,7 +49,7 @@ Notes:
 - **Destroyed** (`lab-destroy`) costs $0. The Entra app registrations that remain are free.
 - **Stopped** PostgreSQL still bills its storage. Azure restarts a stopped server after 7 days (rerun `lab-stop`, or destroy).
 - The price list also has an **"Environment Management Hour"** meter for Container Apps at $0.10 per hour, which would be $73 a month. Microsoft's billing documentation charges a management fee only for environments with a **Dedicated** workload profile; this environment has none. That fee is therefore not counted. It should be confirmed on the first invoice.
-- **Excluded:** MiniBank's own resources, outbound data transfer (negligible at lab volume), and later milestones: Azure Managed Redis (M5), the WORM audit storage account (M6), and any Defender plans.
+- **Excluded:** MiniBank's own resources, outbound data transfer (negligible at lab volume), and later milestones: Azure Managed Redis (M5) and any Defender plans. The audit export (M6e) adds a Standard LRS storage account holding a few MB, and one Container Apps job run a day of about a minute, inside the free grant: under $0.10 a month at lab volume.
 
 ## Suggested budget
 

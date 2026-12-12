@@ -20,7 +20,17 @@ output "container_app_ids" {
     dataplane    = azurerm_container_app.dataplane.id
     controlplane = azurerm_container_app.controlplane.id
     stdio        = azurerm_container_app.everything_stdio.id
+    audit_export = azurerm_container_app_job.audit_export.id
   }
+}
+
+output "audit_export_job" {
+  value = azurerm_container_app_job.audit_export.name
+}
+
+output "audit_export_url" {
+  description = "Blob container the daily audit export writes to (mcpgw audit verify-export)."
+  value       = local.audit_export_url
 }
 
 output "container_app_environment_id" {
