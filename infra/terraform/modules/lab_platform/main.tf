@@ -37,6 +37,8 @@ locals {
     MCPGW_DATABASE_URL             = "postgresql+asyncpg://${azurerm_user_assigned_identity.gateway.name}@${azurerm_postgresql_flexible_server.this.fqdn}:5432/mcpgw"
     MCPGW_DATABASE_ENTRA_AUTH      = "true"
     MCPGW_STATE_STORE              = "database" # 2025-era client sessions shared by replicas (ADR 0009)
+    MCPGW_ADMISSION_STORE          = "database" # rate/quota counters shared by replicas (ADR 0011)
+    MCPGW_DATAPLANE_REPLICAS       = tostring(var.dataplane_max_replicas)
     MCPGW_KEY_VAULT_URL            = azurerm_key_vault.this.vault_uri
     MCPGW_AZURE_CLIENT_ID          = azurerm_user_assigned_identity.gateway.client_id
     MCPGW_REGISTRY_REFRESH_SECONDS = "10"
