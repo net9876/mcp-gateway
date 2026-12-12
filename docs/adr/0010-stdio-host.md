@@ -26,11 +26,19 @@
 
 The fixture server needs no outbound network. A stdio server that handles real data must not be onboarded to the lab until egress is restricted. That belongs with the M6 hardening work, or with a VNet-integrated environment.
 
-## Not decided here: image signing
+## Image signing (decided 2026-12-12, M6b)
 
-Acceptance criterion 2 says "from a signed image". The images are built and scanned (trivy), but not signed yet. There are two options, and the owner decides:
+The owner chose **cosign keyless** over Notation with a Key Vault certificate. Notation would keep signatures private, but needs a certificate and costs more.
 
-- **cosign keyless** in GitHub Actions. This is free, but the signature is recorded in the public Sigstore transparency log under this repository's identity.
-- **Notation** with a certificate in Key Vault. This keeps everything private, at the cost of a Key Vault certificate and verification at deploy time.
+- The `deploy-lab` workflow builds the three images in ACR, then signs each by digest with `cosign sign` using the workflow's GitHub OIDC identity. The signature is stored next to the image in ACR and recorded in the public Sigstore log, together with the repository and workflow name.
+- Before the rollout it runs `cosign verify` with the expected identity (`.github/workflows/deploy-lab.yml` in this repository, issuer `token.actions.githubusercontent.com`). The apps are then updated **by digest**, so what runs is exactly what was verified.
+- Container Apps cannot check signatures when it pulls an image, so the check is the deploy gate. Anyone with push rights on ACR could still deploy an unsigned image by hand.
+- `scripts/lab-deploy.ps1`, run by a person on a laptop, builds **unsigned** images: keyless signing outside Actions needs an interactive browser login. Use it for infrastructure changes and debugging. A lab state that counts for acceptance criterion 2 comes from `deploy-lab`.
 
-Verification would run in `lab-deploy` and `deploy-lab` before the rollout.
+Verify an image yourself:
+
+```
+cosign verify <acr>.azurecr.io/mcpgw-stdio-everything@sha256:<digest> \
+  --certificate-identity https://github.com/net9876/mcp-gateway/.github/workflows/deploy-lab.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
