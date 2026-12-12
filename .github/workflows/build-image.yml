@@ -3,7 +3,7 @@ name: build-image
 # M0: build and scan only; nothing is pushed until the registry exists (M4).
 on:
   pull_request:
-    paths: ["src/**", "docker/**", "pyproject.toml", "uv.lock", ".github/workflows/build-image.yml"]
+    paths: ["src/**", "docker/**", "pyproject.toml", "uv.lock", ".github/workflows/build-image.yml", ".github/workflows/deploy-lab.yml"]
   push:
     branches: [main]
 
