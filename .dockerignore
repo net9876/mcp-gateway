@@ -8,5 +8,6 @@
 !src/
 !registry/
 !policies/
+!docker/stdio-servers/
 **/__pycache__
 **/*.pyc

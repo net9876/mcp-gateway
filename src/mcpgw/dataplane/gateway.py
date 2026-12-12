@@ -21,6 +21,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.shared.exceptions import MCPError
+from mcp_types.jsonrpc import MISSING_REQUIRED_CLIENT_CAPABILITY
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
 from mcpgw.dataplane import pins
@@ -39,6 +40,9 @@ ERR_UPSTREAM = -32002
 ERR_UNAUTHENTICATED = -32001
 ERR_RATE_LIMITED = -32004
 ERR_LIMIT = -32005  # payload size / depth limits (POL-006)
+# Architecture D6: the upstream needs a server-to-client request (elicitation, roots, ...)
+# that the gateway does not bridge in R1.
+ERR_UNBRIDGEABLE = -32006
 
 # Tool names clients can rely on (MCP tool-name guidance: 1-128 of A-Z a-z 0-9 _ - .).
 TOOL_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
@@ -66,6 +70,7 @@ class GatewayDeps:
 SUSPENDED = "mcpgw.suspended"
 RATE_LIMITED = "mcpgw.rate_limited"
 COLLISION = "mcpgw.tool_collision"
+UNBRIDGEABLE = "mcpgw.unbridgeable"
 
 
 def endpoint_scope(ctx: ServerRequestContext[Any]) -> str | None:
@@ -202,6 +207,11 @@ def _is_destructive(server: UpstreamServer, tool: types.Tool | None, name: str) 
     if ann is None:
         return False
     return ann.destructive_hint is True and ann.read_only_hint is not True
+
+
+def _required_capabilities(data: Any) -> list[str]:
+    caps: Any = data.get("requiredCapabilities") if isinstance(data, dict) else None  # pyright: ignore[reportUnknownMemberType]
+    return [str(k) for k in caps] if isinstance(caps, dict) else []  # pyright: ignore[reportUnknownVariableType]
 
 
 def build_server(deps: GatewayDeps) -> Server[Any]:
@@ -412,6 +422,9 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         if server is None or not upstream_tool:
             finish("deny", error_code="unknown_tool", policy_id="gateway.routing")
             raise MCPError(ERR_UNKNOWN_TOOL, f"Unknown tool: {exposed}")
+        if server.transport != "streamable-http":
+            # PROTO-005: usage of deprecated transports is measured to drive retirement.
+            event.detail["upstream_transport"] = server.transport
 
         # LIFE-003 kill switch: checked before anything reaches the upstream or the PDP.
         if reg.suspended("server", alias) or reg.suspended("tool", f"{alias}.{upstream_tool}"):
@@ -529,6 +542,28 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 data={"request_id": rid},
             ) from None
         except MCPError as exc:
+            if exc.code == MISSING_REQUIRED_CLIENT_CAPABILITY:
+                # D6: the tool asked the caller for input (elicitation, roots, ...). The
+                # gateway does not relay server-to-client requests yet: say so plainly.
+                needed = sorted(_required_capabilities(exc.data))
+                event.detail["required_capabilities"] = needed
+                finish(
+                    "error",
+                    policy_id=UNBRIDGEABLE,
+                    upstream_status=f"jsonrpc:{exc.code}",
+                    error_code="unsupported_feature",
+                )
+                raise MCPError(
+                    ERR_UNBRIDGEABLE,
+                    f"Tool '{exposed}' needs {', '.join(needed) or 'input'} from the client; "
+                    "the gateway does not relay server-to-client requests in this release",
+                    data={
+                        "policy_id": UNBRIDGEABLE,
+                        "required_capabilities": needed,
+                        "server": alias,
+                        "request_id": rid,
+                    },
+                ) from None
             finish(
                 "error",
                 policy_id=decision.policy_id,

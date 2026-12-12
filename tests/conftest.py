@@ -21,6 +21,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
+from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
 
 from mcpgw.app import create_app
@@ -29,6 +30,7 @@ from mcpgw.config import Settings
 from mcpgw.credentials.store import SecretCache
 from mcpgw.policy.pdp import Decision
 from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer
+from mcpgw.sessions.store import StateStore
 
 TENANT = "00000000-0000-0000-0000-00000000test"  # gitleaks:allow - synthetic, not a real tenant
 ISSUER = f"https://login.example.test/{TENANT}/v2.0"
@@ -189,6 +191,12 @@ def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
         args = params.arguments or {}
         if params.name == "slow":  # not listed: for timeout tests
             await anyio.sleep(float(args.get("seconds", 1)))
+        if params.name == "needs_elicitation":  # not listed: architecture D6
+            raise MCPError(
+                -32021,
+                "Cannot request input 'form' (elicitation/create)",
+                data={"requiredCapabilities": {"elicitation": {"form": {}}}},
+            )
         if params.name == "big":  # not listed: for response size tests
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text="x" * int(args.get("size", 1)))]
@@ -246,10 +254,12 @@ class Harness:
         )
 
     @asynccontextmanager
-    async def client(self, token: str, url: str = GATEWAY_URL) -> AsyncIterator[Client]:
+    async def client(
+        self, token: str, url: str = GATEWAY_URL, *, mode: str = "auto"
+    ) -> AsyncIterator[Client]:
         async with (
             self.http(token) as http,
-            Client(streamable_http_client(url, http_client=http), mode="auto", cache=None) as c,
+            Client(streamable_http_client(url, http_client=http), mode=mode, cache=None) as c,
         ):
             yield c
 
@@ -262,6 +272,7 @@ async def running_gateway(
     upstream: Upstream | None = None,
     real_network: bool = False,
     secrets: SecretCache | None = None,
+    state_store: StateStore | None = None,
     **settings_overrides: Any,
 ) -> AsyncIterator[Harness]:
     audit = MemorySink()
@@ -288,6 +299,7 @@ async def running_gateway(
         audit=audit,
         jwks_fetcher=fetch_jwks,
         secrets=secrets,
+        state_store=state_store,
         upstream_transport=None
         if real_network
         else (lambda: httpx2.ASGITransport(app=upstream.app)),

@@ -15,3 +15,15 @@ After the Entra apps exist (M1 Terraform `entra` module):
 2. With `agent-sample-lab` credentials in the environment: `uv run python examples/agent_client.py` lists `mslearn.*` tools and prints a non-empty result.
 3. With `agent-noaccess-lab` credentials: zero tools, and a call is denied naming `mcpgw.role_required`.
 4. Check the gateway's stdout: one audit JSON line per request, no token text.
+
+
+## Conformance matrix (M5)
+
+Needs Node.js 22. Install the pinned server once, then run the marked tests:
+
+```
+cd docker/stdio-servers/everything && npm ci --omit=dev --ignore-scripts
+uv run pytest -m conformance tests/conformance
+```
+
+Results and scope: `docs/conformance-matrix.md`.

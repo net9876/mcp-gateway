@@ -27,6 +27,7 @@ Replica sizes come from `infra/terraform/modules/lab_platform`:
 | Data plane (gateway plus OPA) | 0.75 vCPU, 1.5 GiB |
 | Control plane | 0.5 vCPU, 1 GiB |
 | server-everything | 0.5 vCPU, 1 GiB |
+| everything-stdio (stdio host, M5c) | 0.25 vCPU, 0.5 GiB; scales to zero, about $0.27 for 10 active hours; not in the totals below |
 
 ## Monthly cost in three states
 

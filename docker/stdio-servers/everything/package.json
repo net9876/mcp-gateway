@@ -1,0 +1,8 @@
+{
+  "name": "mcpgw-stdio-everything",
+  "private": true,
+  "description": "Pinned stdio MCP server for the stdio host image (conformance fixture).",
+  "dependencies": {
+    "@modelcontextprotocol/server-everything": "2.4.1"
+  }
+}

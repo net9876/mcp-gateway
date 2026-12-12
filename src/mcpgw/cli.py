@@ -26,6 +26,12 @@ def _namespace() -> str:
     return os.environ.get("MCPGW_GOVERNANCE_NAMESPACE", DEFAULT_NAMESPACE)
 
 
+def _stdio_host(_: argparse.Namespace) -> int:
+    from mcpgw.stdiohost import serve_stdio_host
+
+    return serve_stdio_host()
+
+
 def _manifest_validate(args: argparse.Namespace) -> int:
     """Validate the given files, then the whole registry (cross-file rules)."""
     from mcpgw.registry.manifest import (
@@ -236,6 +242,10 @@ def main(argv: list[str] | None = None) -> int:
     p_serve = sub.add_parser("serve", help="run the gateway")
     p_serve.add_argument("--port", type=int, default=None)
     p_serve.set_defaults(func=_serve)
+    p_sh = sub.add_parser(
+        "stdio-host", help="serve one stdio MCP server over Streamable HTTP (MCPGW_STDIO_*)"
+    )
+    p_sh.set_defaults(func=_stdio_host)
     p_man = sub.add_parser("manifest", help="registry manifests")
     man = p_man.add_subparsers(dest="manifest_cmd", required=True)
     p_mv = man.add_parser("validate", help="validate manifests (schema, egress, cross-file)")

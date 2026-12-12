@@ -31,3 +31,6 @@ Thumbs.db
 # Terraform crash/lock files
 crash.log
 .terraform.tfstate.lock.info
+
+# stdio host server installs (npm ci; see docker/stdio-servers)
+docker/stdio-servers/*/node_modules/

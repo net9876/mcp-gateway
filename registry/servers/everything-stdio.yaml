@@ -1,0 +1,26 @@
+# Official MCP test server over stdio, run by the stdio host (PROTO-006, SEC-008).
+# Image: docker/stdio-host.Dockerfile with docker/stdio-servers/everything (npm ci, lockfile).
+$schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+name: io.github.modelcontextprotocol/server-everything-stdio
+description: Official MCP reference/test server, stdio build behind the gateway's stdio host (local fixture).
+version: 2.4.1
+repository: {url: "https://github.com/modelcontextprotocol/servers", source: github}
+packages:
+  - registryType: npm
+    identifier: "@modelcontextprotocol/server-everything"
+    version: 2.4.1
+    transport: {type: stdio}
+remotes:
+  - type: streamable-http
+    url: http://everything-stdio/mcp   # stdio host: compose service / Container App name, port 80
+_meta:
+  io.github.net9876.mcpgw/gateway:
+    alias: everything-stdio
+    lifecycle: sandbox
+    tier: T4
+    hosting: packaged-run-by-us
+    owner_team: gateway-maintainers
+    data_classification: public
+    egress_hosts: [everything-stdio]
+    private_network: true
+    test_agents: [agent-sample-lab]

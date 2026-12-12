@@ -60,6 +60,11 @@ def edit(path: Path, fn: Any) -> None:
     path.write_text(yaml.safe_dump(doc))
 
 
+def aliases(root: Path) -> set[str]:
+    """Server aliases declared by the manifests in ``root``/servers."""
+    return {gov(yaml.safe_load(f.read_text()))["alias"] for f in (root / "servers").glob("*.yaml")}
+
+
 def gov(doc: dict[str, Any]) -> dict[str, Any]:
     return doc["_meta"]["io.github.net9876.mcpgw/gateway"]
 
@@ -163,7 +168,8 @@ async def test_removed_manifests_retire_server_and_delete_agent(
     }
     async with db() as s:
         reg = await load_registry_from_db(s, ENV)
-    assert set(reg.servers) == {"mslearn", "deepwiki", "github"}
+    assert set(reg.servers) == aliases(registry_copy)
+    assert "everything" not in reg.servers
     assert [g.server for g in reg.agents_by_client_id["a"].grants] == ["mslearn"]
 
 
@@ -212,7 +218,7 @@ async def test_bootstrap_migrates_and_rebuilds_from_git(tmp_path: Path) -> None:
         reg = await load_registry_from_db(s, ENV)
     await engine.dispose()
     assert first.changed and not again.changed
-    assert set(reg.servers) == {"mslearn", "everything", "deepwiki", "github"}
+    assert set(reg.servers) == aliases(ROOT / "registry")
 
 
 async def test_entra_database_password() -> None:
