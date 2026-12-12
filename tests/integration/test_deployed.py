@@ -78,3 +78,34 @@ async def test_sample_agent_end_to_end() -> None:
             await c.call_tool("nosuchserver.tool", {})
     async with client(token, f"{BASE}/servers/deepwiki/mcp") as c:
         assert "read_wiki_structure" in {t.name for t in (await c.list_tools()).tools}
+
+
+@pytest.mark.req("PROTO-002")
+async def test_handshake_client_session_survives_on_deployed_gateway() -> None:
+    """M5a: a 2025-11-25 client opens a session (stored in PostgreSQL in the lab) and
+    keeps using it; a made-up session ID is refused."""
+    token = await sample_token()
+    http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=120)
+    async with Client(streamable_http_client(URL, http_client=http), mode="legacy") as c:
+        for _ in range(3):
+            result = await c.call_tool("everything.echo", {"message": "m5"})
+            assert not result.is_error
+
+    async with client(token) as c:  # M5c: the stdio host, reached as a normal upstream
+        names = {t.name for t in (await c.list_tools()).tools}
+        assert "everything-stdio.echo" in names, sorted(names)
+        result = await c.call_tool("everything-stdio.echo", {"message": "stdio"})
+        text = "".join(x.text for x in result.content if isinstance(x, types.TextContent))
+        assert text == "Echo: stdio"
+    async with httpx2.AsyncClient(timeout=60) as raw:
+        r = await raw.post(
+            URL,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json, text/event-stream",
+                "Mcp-Session-Id": "not-a-session",
+                "MCP-Protocol-Version": "2025-11-25",
+            },
+        )
+        assert r.status_code == 404

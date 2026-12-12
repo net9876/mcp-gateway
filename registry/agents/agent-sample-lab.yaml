@@ -7,5 +7,6 @@ purpose: Sample agent used by examples/agent_client.py and the M1 acceptance tes
 grants:
   - server: mslearn
   - server: everything
+  - server: everything-stdio   # sandbox: the stdio host (M5)
   - server: deepwiki
   - server: github         # sandbox: allowed as a test agent only

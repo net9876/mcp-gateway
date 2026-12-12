@@ -388,6 +388,12 @@ resource "azurerm_container_app" "everything" {
         name  = "PORT"
         value = "80"
       }
+      # server-everything listens on loopback unless told otherwise; ingress needs all
+      # interfaces. The app is internal-only, so this exposes nothing outside the environment.
+      env {
+        name  = "HOST"
+        value = "0.0.0.0"
+      }
     }
   }
 }
