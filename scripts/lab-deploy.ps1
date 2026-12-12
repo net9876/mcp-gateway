@@ -52,5 +52,6 @@ az containerapp update -g $lab.resource_group -n $lab.dataplane_app --container-
 az containerapp update -g $lab.resource_group -n $lab.dataplane_app --container-name opa --image "$server/mcpgw-opa:$ImageTag" -o none
 az containerapp update -g $lab.resource_group -n $lab.controlplane_app --container-name gateway --image "$server/mcpgw:$ImageTag" -o none
 az containerapp update -g $lab.resource_group -n everything-stdio --container-name stdio-host --image "$server/mcpgw-stdio-everything:$ImageTag" -o none
+az containerapp job update -g $lab.resource_group -n $lab.audit_export_job --container-name export --image "$server/mcpgw:$ImageTag" -o none
 Wait-GatewayHealthy $url
 Write-Host "gateway: $url"
