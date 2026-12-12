@@ -130,6 +130,12 @@
           "description": "All agents together on this server (upstream protection, POL-005).",
           "pattern": "^\\s*\\d+\\s*/\\s*(s|sec|second|min|minute|h|hour)\\s*$"
         },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "Calls in flight to this server from all agents together (bulkhead, POL-012); tightens the gateway setting."
+        },
         "timeout_seconds": {
           "type": "number",
           "exclusiveMinimum": 0,

@@ -34,7 +34,10 @@ from mcpgw.dataplane.admission import (
     Refusal,
     Scope,
 )
+from mcpgw.dataplane.breaker import Breakers, BreakerSettings, State
+from mcpgw.dataplane.egress import HttpOutcome, observe_http
 from mcpgw.dataplane.limits import GatewayLimits, Rate, effective, json_depth, json_size
+from mcpgw.dataplane.metrics import TrafficMetrics
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import Principal, principal_from
 from mcpgw.policy.pdp import Decision, PolicyDecisionPoint
@@ -71,6 +74,8 @@ class GatewayDeps:
     drift_reported: set[tuple[str, str, str]] = field(default_factory=set[tuple[str, str, str]])
     limits: GatewayLimits = field(default_factory=GatewayLimits)
     admission: AdmissionStore = field(default_factory=MemoryAdmissionStore)
+    breakers: Breakers = field(default_factory=Breakers)
+    metrics: TrafficMetrics = field(default_factory=TrafficMetrics)
     # (server, exposed name, problem) already reported as a collision by this process.
     collisions_reported: set[tuple[str, str, str]] = field(
         default_factory=set[tuple[str, str, str]]
@@ -81,6 +86,12 @@ SUSPENDED = "mcpgw.suspended"
 RATE_LIMITED = "mcpgw.rate_limited"
 QUOTA_EXCEEDED = "mcpgw.quota_exceeded"
 STORE_UNAVAILABLE = "mcpgw.limit_store_unavailable"
+CONCURRENCY_LIMITED = "mcpgw.concurrency_limited"
+CIRCUIT_OPEN = "mcpgw.circuit_open"
+BREAKER = "mcpgw.circuit_breaker"
+# A lease outlives the tool timeout by this much before a dead replica's slot is freed.
+LEASE_MARGIN_SECONDS = 30.0
+REFUSAL_POLICY = {"rate": RATE_LIMITED, "quota": QUOTA_EXCEEDED, "concurrency": CONCURRENCY_LIMITED}
 COLLISION = "mcpgw.tool_collision"
 UNBRIDGEABLE = "mcpgw.unbridgeable"
 
@@ -282,14 +293,22 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         tool: str | None,
         weight: int = 1,
         event: AuditEvent | None = None,
+        lease_id: str | None = None,
+        lease_ttl: float = 300.0,
     ) -> None:
         """POL-010: all scopes or none. Refusals are audited (POL-013, NFR-SCAL-005)."""
         scopes = [s for s in scopes if s.active]
         if not scopes:
             return
+        t0 = time.perf_counter()
         try:
-            refusal = await deps.admission.admit(scopes, weight)
+            refusal = await deps.admission.admit(
+                scopes, weight, lease_id=lease_id, lease_ttl=lease_ttl
+            )
+            deps.metrics.store("admit", time.perf_counter() - t0, ok=True)
         except AdmissionUnavailable as exc:
+            deps.metrics.store("admit", time.perf_counter() - t0, ok=False)
+            deps.metrics.decision("unavailable", reason="limit_store_unavailable", server=server)
             detail = {"store_error": str(exc)}
             if event is not None:
                 event.detail.update(detail)
@@ -311,7 +330,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 data={"policy_id": STORE_UNAVAILABLE, "request_id": _request_id(ctx)},
             ) from None
         if refusal is not None:
+            deps.metrics.decision(
+                "refused", scope=refusal.scope, reason=refusal.kind, server=server
+            )
             rate_limited(method, ctx, principal, refusal, server=server, tool=tool, event=event)
+        deps.metrics.decision("admitted", server=server)
 
     def emit_refusal(
         method: str,
@@ -353,7 +376,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         tool: str | None,
         event: AuditEvent | None = None,
     ) -> None:
-        policy_id = RATE_LIMITED if refusal.kind == "rate" else QUOTA_EXCEEDED
+        policy_id = REFUSAL_POLICY[refusal.kind]
         data: dict[str, Any] = {
             "policy_id": policy_id,
             "scope": refusal.scope,
@@ -368,16 +391,44 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             server,
             tool,
             policy_id,
-            "rate_limited" if refusal.kind == "rate" else "quota_exceeded",
+            policy_id.removeprefix("mcpgw."),
             {**data, "key": refusal.key},
         )
-        what = "Rate limit" if refusal.kind == "rate" else "Quota"
+        what = {"rate": "Rate limit", "quota": "Quota", "concurrency": "Concurrency limit"}[
+            refusal.kind
+        ]
         raise MCPError(
             ERR_RATE_LIMITED,
             f"{what} exceeded ({refusal.scope} {refusal.limit}); "
             f"retry after {refusal.retry_after_seconds}s",
             data={**data, "request_id": _request_id(ctx)},
         )
+
+    def circuit_open(
+        event: AuditEvent, finish: Callable[..., None], alias: str, rid: str, wait: float
+    ) -> None:
+        retry = max(round(wait, 1), 0.1)
+        data = {"policy_id": CIRCUIT_OPEN, "server": alias, "retry_after_seconds": retry}
+        event.detail.update(data)
+        deps.metrics.decision("refused", reason="circuit_open", server=alias)
+        finish("deny", policy_id=CIRCUIT_OPEN, error_code="circuit_open")
+        raise MCPError(
+            ERR_UPSTREAM,
+            f"Upstream server '{alias}' is failing; calls are paused, retry after {retry}s",
+            data={**data, "request_id": rid},
+        )
+
+    async def release_lease(lease_id: str) -> None:
+        """POL-012: free the slots in every case, including cancellation. If the store is
+        down the lease expires after its TTL instead."""
+        t0 = time.perf_counter()
+        with anyio.CancelScope(shield=True):
+            try:
+                await deps.admission.release(lease_id)
+                deps.metrics.store("release", time.perf_counter() - t0, ok=True)
+            except AdmissionUnavailable as exc:
+                deps.metrics.store("release", time.perf_counter() - t0, ok=False)
+                log.warning("lease release failed (%s); it expires after its TTL", exc)
 
     def stamp(tool: types.Tool, server: UpstreamServer, exposed: str) -> types.Tool:
         meta = dict(tool.meta or {})
@@ -625,12 +676,18 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 ("agent", agent, "tool", alias, upstream_tool),
                 _rates(tool_limits.rate_per_agent),
             ),
-            Scope("server", ("server", alias), _rates(tool_limits.rate_total)),
+            Scope(
+                "server",
+                ("server", alias),
+                _rates(tool_limits.rate_total),
+                concurrency=_tightest(lim.server_concurrency, tool_limits.max_concurrency),
+            ),
             Scope(
                 "agent",
                 ("agent", agent, "calls"),
                 per_hour=lim.agent_calls_per_hour,
                 per_day=lim.agent_calls_per_day,
+                concurrency=lim.agent_concurrency,
             ),
         ]
         if destructive:
@@ -642,6 +699,12 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     per_day=lim.destructive_calls_per_day,
                 )
             )
+        # NFR-AVAIL-006: an open circuit refuses before anything is debited.
+        breaker = deps.breakers.for_server(alias)
+        wait = breaker.retry_after()
+        if wait is not None:
+            circuit_open(event, finish, alias, rid, wait)
+        lease_id = uuid.uuid4().hex if any(sc.concurrency is not None for sc in scopes) else None
         await admit(
             "tools/call",
             ctx,
@@ -651,86 +714,113 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             tool=upstream_tool,
             weight=tool_limits.weight,
             event=event,
+            lease_id=lease_id,
+            lease_ttl=tool_limits.timeout_seconds + LEASE_MARGIN_SECONDS,
         )
+        if lease_id is not None:
+            deps.metrics.lease(alias, +1)
+        permit = None
 
         try:
-            with anyio.fail_after(tool_limits.timeout_seconds):
-                result = await deps.upstreams.call_tool(server, upstream_tool, params.arguments)
-        except TimeoutError:
-            finish(
-                "error",
-                policy_id=decision.policy_id,
-                upstream_status="timeout",
-                error_code="upstream_timeout",
-            )
-            raise MCPError(
-                ERR_UPSTREAM,
-                f"Upstream server '{alias}' did not answer within {tool_limits.timeout_seconds}s",
-                data={"request_id": rid},
-            ) from None
-        except MCPError as exc:
-            if exc.code == MISSING_REQUIRED_CLIENT_CAPABILITY:
-                # D6: the tool asked the caller for input (elicitation, roots, ...). The
-                # gateway does not relay server-to-client requests yet: say so plainly.
-                needed = sorted(_required_capabilities(exc.data))
-                event.detail["required_capabilities"] = needed
+            permit = breaker.acquire()
+            if permit is None:  # half-open and its probe slots are taken
+                circuit_open(event, finish, alias, rid, breaker.retry_after() or 1.0)
+            assert permit is not None
+            http = HttpOutcome()
+            try:
+                with anyio.fail_after(tool_limits.timeout_seconds), observe_http(http):
+                    result = await deps.upstreams.call_tool(server, upstream_tool, params.arguments)
+            except TimeoutError:
+                breaker.failure(permit, reason="timeout")
                 finish(
                     "error",
-                    policy_id=UNBRIDGEABLE,
-                    upstream_status=f"jsonrpc:{exc.code}",
-                    error_code="unsupported_feature",
+                    policy_id=decision.policy_id,
+                    upstream_status="timeout",
+                    error_code="upstream_timeout",
                 )
                 raise MCPError(
-                    ERR_UNBRIDGEABLE,
-                    f"Tool '{exposed}' needs {', '.join(needed) or 'input'} from the client; "
-                    "the gateway does not relay server-to-client requests in this release",
-                    data={
-                        "policy_id": UNBRIDGEABLE,
-                        "required_capabilities": needed,
-                        "server": alias,
-                        "request_id": rid,
-                    },
+                    ERR_UPSTREAM,
+                    f"Upstream server '{alias}' did not answer within {tool_limits.timeout_seconds}s",
+                    data={"request_id": rid},
                 ) from None
-            finish(
-                "error",
-                policy_id=decision.policy_id,
-                upstream_status=f"jsonrpc:{exc.code}",
-                error_code="upstream_error",
-            )
-            raise MCPError(
-                exc.code, exc.message, data={"server": alias, "request_id": rid}
-            ) from None
-        except Exception as exc:
-            finish(
-                "error",
-                policy_id=decision.policy_id,
-                upstream_status=type(exc).__name__,
-                error_code="upstream_unavailable",
-            )
-            raise MCPError(
-                ERR_UPSTREAM, f"Upstream server '{alias}' failed", data={"request_id": rid}
-            ) from None
+            except MCPError as exc:
+                # The upstream answered; only an HTTP 5xx/429 behind the error counts.
+                if http.overloaded is not None:
+                    breaker.failure(
+                        permit, retry_after=http.retry_after, reason=f"HTTP {http.overloaded}"
+                    )
+                else:
+                    breaker.success(permit)
+                if exc.code == MISSING_REQUIRED_CLIENT_CAPABILITY:
+                    # D6: the tool asked the caller for input (elicitation, roots, ...). The
+                    # gateway does not relay server-to-client requests yet: say so plainly.
+                    needed = sorted(_required_capabilities(exc.data))
+                    event.detail["required_capabilities"] = needed
+                    finish(
+                        "error",
+                        policy_id=UNBRIDGEABLE,
+                        upstream_status=f"jsonrpc:{exc.code}",
+                        error_code="unsupported_feature",
+                    )
+                    raise MCPError(
+                        ERR_UNBRIDGEABLE,
+                        f"Tool '{exposed}' needs {', '.join(needed) or 'input'} from the client; "
+                        "the gateway does not relay server-to-client requests in this release",
+                        data={
+                            "policy_id": UNBRIDGEABLE,
+                            "required_capabilities": needed,
+                            "server": alias,
+                            "request_id": rid,
+                        },
+                    ) from None
+                finish(
+                    "error",
+                    policy_id=decision.policy_id,
+                    upstream_status=f"jsonrpc:{exc.code}",
+                    error_code="upstream_error",
+                )
+                raise MCPError(
+                    exc.code, exc.message, data={"server": alias, "request_id": rid}
+                ) from None
+            except Exception as exc:
+                breaker.failure(permit, retry_after=http.retry_after, reason=type(exc).__name__)
+                finish(
+                    "error",
+                    policy_id=decision.policy_id,
+                    upstream_status=type(exc).__name__,
+                    error_code="upstream_unavailable",
+                )
+                raise MCPError(
+                    ERR_UPSTREAM, f"Upstream server '{alias}' failed", data={"request_id": rid}
+                ) from None
+            breaker.success(permit)  # a tool error (isError) is an answer, not a failure
 
-        size = json_size(result.model_dump(mode="json", by_alias=True, exclude_none=True))
-        if size > tool_limits.max_response_bytes:
+            size = json_size(result.model_dump(mode="json", by_alias=True, exclude_none=True))
+            if size > tool_limits.max_response_bytes:
+                finish(
+                    "error",
+                    policy_id="mcpgw.payload_limit",
+                    upstream_status="ok",
+                    error_code="response_too_large",
+                )
+                raise MCPError(
+                    ERR_LIMIT,
+                    f"Tool result is {size} bytes, limit {tool_limits.max_response_bytes}",
+                    data={"policy_id": "mcpgw.payload_limit", "request_id": rid},
+                )
+            result = _result_for_client_era(_protocol_version(ctx), result, event.detail)
             finish(
-                "error",
-                policy_id="mcpgw.payload_limit",
-                upstream_status="ok",
-                error_code="response_too_large",
+                "allow",
+                policy_id=decision.policy_id,
+                upstream_status="tool_error" if result.is_error else "ok",
             )
-            raise MCPError(
-                ERR_LIMIT,
-                f"Tool result is {size} bytes, limit {tool_limits.max_response_bytes}",
-                data={"policy_id": "mcpgw.payload_limit", "request_id": rid},
-            )
-        result = _result_for_client_era(_protocol_version(ctx), result, event.detail)
-        finish(
-            "allow",
-            policy_id=decision.policy_id,
-            upstream_status="tool_error" if result.is_error else "ok",
-        )
-        return result
+            return result
+        finally:
+            if permit is not None:
+                breaker.release(permit)
+            if lease_id is not None:
+                deps.metrics.lease(alias, -1)
+                await release_lease(lease_id)
 
     return Server(
         "mcpgw",
@@ -785,3 +875,28 @@ def _result_for_client_era(
         content = [types.TextContent(type="text", text=json.dumps(sc, ensure_ascii=False))]
     detail["structured_content_dropped"] = True
     return result.model_copy(update={"structured_content": None, "content": content})
+
+
+def _tightest(*values: int | None) -> int | None:
+    present = [v for v in values if v is not None]
+    return min(present) if present else None
+
+
+def breakers_for(settings: BreakerSettings, audit: AuditSink, metrics: TrafficMetrics) -> Breakers:
+    """Breakers whose transitions are audited and counted (NFR-AVAIL-006, OBS-006)."""
+
+    def on_transition(server: str, old: State, new: State, reason: str) -> None:
+        log.warning("circuit for %s: %s -> %s (%s)", server, old, new, reason)
+        metrics.transition(server, new)
+        audit.emit(
+            AuditEvent(
+                method="upstream/breaker",
+                decision="error" if new == "open" else "allow",
+                request_id=uuid.uuid4().hex,
+                server=server,
+                policy_id=BREAKER,
+                detail={"from": old, "to": new, "reason": reason},
+            )
+        )
+
+    return Breakers(settings, on_transition=on_transition)

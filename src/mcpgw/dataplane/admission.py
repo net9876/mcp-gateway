@@ -7,7 +7,9 @@ quotas:
 - a **rate** is a token bucket (capacity = ``count``, refilled continuously), stored as
   GCRA: one "theoretical arrival time" per counter;
 - a **quota** is a hard count in a fixed UTC window: the hour starting at :00 or the day
-  starting at 00:00 UTC (epoch seconds are UTC, so windows are ``floor(now / period)``).
+  starting at 00:00 UTC (epoch seconds are UTC, so windows are ``floor(now / period)``);
+- a **concurrency limit** (POL-012) counts leases: one per admitted call, held under a
+  lease ID until :meth:`AdmissionStore.release`, or until its TTL if the replica died.
 
 A counter's key includes its rate or period, so a gateway default and a stricter manifest
 value are two counters and both must pass: configuration can only tighten (POL-011).
@@ -21,17 +23,17 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 import anyio
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcpgw.dataplane.limits import Rate
-from mcpgw.store.models import AdmissionCounter
+from mcpgw.store.models import AdmissionCounter, AdmissionLease
 
 HOUR, DAY = 3600.0, 86400.0
 _EPS = 1e-9
@@ -50,18 +52,24 @@ class Scope:
     rates: tuple[Rate, ...] = ()
     per_hour: int | None = None
     per_day: int | None = None
+    concurrency: int | None = None  # calls in flight at once (POL-012)
 
     @property
     def active(self) -> bool:
-        return bool(self.rates) or self.per_hour is not None or self.per_day is not None
+        return (
+            bool(self.rates)
+            or self.per_hour is not None
+            or self.per_day is not None
+            or self.concurrency is not None
+        )
 
 
 @dataclass(frozen=True)
 class Refusal:
-    kind: Literal["rate", "quota"]
+    kind: Literal["rate", "quota", "concurrency"]
     scope: str
     key: str
-    limit: str  # "2/min", "100/hour", "1000/day"
+    limit: str  # "2/min", "100/hour", "1000/day", "4 in flight"
     retry_after_seconds: float
 
 
@@ -76,12 +84,19 @@ class _Counter:
     rate: Rate | None = None
     period: float = 0.0
     cap: int = 0
+    lease: bool = False
 
     @property
     def limit(self) -> str:
         if self.rate is not None:
             return str(self.rate)
+        if self.lease:
+            return f"{self.cap} in flight"
         return f"{self.cap}/{'hour' if self.period == HOUR else 'day'}"
+
+    @property
+    def kind(self) -> Literal["rate", "quota", "concurrency"]:
+        return "rate" if self.rate is not None else "concurrency" if self.lease else "quota"
 
 
 def _counters(scopes: Sequence[Scope]) -> list[_Counter]:
@@ -94,6 +109,8 @@ def _counters(scopes: Sequence[Scope]) -> list[_Counter]:
             out.append(_Counter(f"h|{base}", s, period=HOUR, cap=s.per_hour))
         if s.per_day is not None:
             out.append(_Counter(f"d|{base}", s, period=DAY, cap=s.per_day))
+        if s.concurrency is not None:
+            out.append(_Counter(f"c|{base}", s, cap=s.concurrency, lease=True))
     # Sorted, de-duplicated ids: the SQL back end locks rows in this order (no deadlocks).
     unique = {c.id: c for c in out}
     return [unique[k] for k in sorted(unique)]
@@ -103,15 +120,28 @@ def _round_up(seconds: float) -> float:
     return math.ceil(max(seconds, 0.0) * 10) / 10
 
 
+# A concurrency refusal cannot know when a slot frees up; this is the hint it gives.
+CONCURRENCY_RETRY_SECONDS = 1.0
+
+
 def evaluate(
-    counters: Sequence[_Counter], state: dict[str, State], weight: int, now: float
+    counters: Sequence[_Counter],
+    state: dict[str, State],
+    weight: int,
+    now: float,
+    inflight: Mapping[str, int] | None = None,
 ) -> tuple[Refusal | None, dict[str, State]]:
-    """Pure admission decision. Returns a refusal, or the new state of every counter."""
+    """Pure admission decision. Returns a refusal, or the new state of every rate and
+    quota counter. ``inflight`` holds the live leases per concurrency counter; a call takes
+    one slot whatever its weight."""
     new: dict[str, State] = {}
     refused: list[tuple[_Counter, float]] = []
     for c in counters:
         old = state.get(c.id)
-        if c.rate is not None:
+        if c.lease:
+            if (inflight or {}).get(c.id, 0) + 1 > c.cap:
+                refused.append((c, CONCURRENCY_RETRY_SECONDS))
+        elif c.rate is not None:
             interval = c.rate.seconds / c.rate.count
             tat = max(old[0] if old else now, now) + weight * interval
             wait = tat - now - c.rate.seconds
@@ -128,7 +158,7 @@ def evaluate(
         first = refused[0][0]
         return (
             Refusal(
-                kind="rate" if first.rate is not None else "quota",
+                kind=first.kind,
                 scope=first.scope.kind,
                 key="/".join(first.scope.key),
                 limit=first.limit,
@@ -140,9 +170,28 @@ def evaluate(
 
 
 class AdmissionStore(Protocol):
-    async def admit(self, scopes: Sequence[Scope], weight: int = 1) -> Refusal | None: ...
+    async def admit(
+        self,
+        scopes: Sequence[Scope],
+        weight: int = 1,
+        *,
+        lease_id: str | None = None,
+        lease_ttl: float = 300.0,
+    ) -> Refusal | None:
+        """Check and debit every scope, or none. Scopes with a concurrency limit need a
+        ``lease_id``; the lease is held until :meth:`release` or ``lease_ttl`` seconds."""
+        ...
+
+    async def release(self, lease_id: str) -> None:
+        """Free every slot held under ``lease_id``. Idempotent: a second call does nothing."""
+        ...
 
     async def aclose(self) -> None: ...
+
+
+def _need_lease_id(counters: Sequence[_Counter], lease_id: str | None) -> None:
+    if lease_id is None and any(c.lease for c in counters):
+        raise ValueError("a concurrency limit needs a lease_id")
 
 
 @dataclass
@@ -152,15 +201,41 @@ class MemoryAdmissionStore:
     clock: Callable[[], float] = time.time
     max_keys: int = 100_000
     _state: dict[str, State] = field(default_factory=dict[str, State])
+    # counter id -> {lease id: expires at}
+    _leases: dict[str, dict[str, float]] = field(default_factory=dict[str, dict[str, float]])
 
-    async def admit(self, scopes: Sequence[Scope], weight: int = 1) -> Refusal | None:
+    async def admit(
+        self,
+        scopes: Sequence[Scope],
+        weight: int = 1,
+        *,
+        lease_id: str | None = None,
+        lease_ttl: float = 300.0,
+    ) -> Refusal | None:
         counters = _counters(scopes)
-        refusal, new = evaluate(counters, self._state, weight, self.clock())
+        _need_lease_id(counters, lease_id)
+        now = self.clock()
+        inflight: dict[str, int] = {}
+        for c in counters:
+            if c.lease:
+                held = self._leases.setdefault(c.id, {})
+                for k in [k for k, exp in held.items() if exp <= now]:
+                    del held[k]
+                inflight[c.id] = len(held)
+        refusal, new = evaluate(counters, self._state, weight, now, inflight)
         if refusal is None:
             if len(self._state) + len(new) > self.max_keys:
                 self._state.clear()  # crude memory bound; counters restart
             self._state.update(new)
+            for c in counters:
+                if c.lease:
+                    assert lease_id is not None
+                    self._leases[c.id][lease_id] = now + lease_ttl
         return refusal
+
+    async def release(self, lease_id: str) -> None:
+        for held in self._leases.values():
+            held.pop(lease_id, None)
 
     async def aclose(self) -> None:
         return None
@@ -180,18 +255,39 @@ class SqlAdmissionStore:
         self._clock = clock
         self._timeout = timeout_seconds
 
-    async def admit(self, scopes: Sequence[Scope], weight: int = 1) -> Refusal | None:
+    async def admit(
+        self,
+        scopes: Sequence[Scope],
+        weight: int = 1,
+        *,
+        lease_id: str | None = None,
+        lease_ttl: float = 300.0,
+    ) -> Refusal | None:
         counters = _counters(scopes)
         if not counters:
             return None
+        _need_lease_id(counters, lease_id)
         try:
             with anyio.fail_after(self._timeout):
-                return await self._admit(counters, weight)
+                return await self._admit(counters, weight, lease_id, lease_ttl)
         except (SQLAlchemyError, OSError, TimeoutError) as exc:
             raise AdmissionUnavailable(type(exc).__name__) from exc
 
-    async def _admit(self, counters: list[_Counter], weight: int) -> Refusal | None:
+    async def release(self, lease_id: str) -> None:
+        try:
+            with anyio.fail_after(self._timeout):
+                async with self._sessions.begin() as db:
+                    await db.execute(
+                        delete(AdmissionLease).where(AdmissionLease.lease_id == lease_id)
+                    )
+        except (SQLAlchemyError, OSError, TimeoutError) as exc:
+            raise AdmissionUnavailable(type(exc).__name__) from exc
+
+    async def _admit(
+        self, counters: list[_Counter], weight: int, lease_id: str | None, lease_ttl: float
+    ) -> Refusal | None:
         ids = [c.id for c in counters]
+        lease_ids = [c.id for c in counters if c.lease]
         async with self._sessions.begin() as db:
             dialect = db.get_bind().dialect.name
             insert = _insert_for(dialect)
@@ -215,10 +311,34 @@ class SqlAdmissionStore:
             state = {r.key: (r.a, r.b) for r in rows if r.a is not None}
             # The clock is read after the locks are held, so time never runs backwards
             # between two admissions of the same counter.
-            refusal, new = evaluate(counters, state, weight, self._clock())
+            now = self._clock()
+            inflight: dict[str, int] = {}
+            if lease_ids:
+                # The counter rows locked above serialise every admission to these
+                # concurrency counters, so counting and inserting leases cannot race.
+                await db.execute(
+                    delete(AdmissionLease).where(
+                        AdmissionLease.counter_key.in_(lease_ids),
+                        AdmissionLease.expires_at <= now,
+                    )
+                )
+                counted = await db.execute(
+                    select(AdmissionLease.counter_key, func.count())
+                    .where(AdmissionLease.counter_key.in_(lease_ids))
+                    .group_by(AdmissionLease.counter_key)
+                )
+                inflight = {k: int(n) for k, n in counted.all()}
+            refusal, new = evaluate(counters, state, weight, now, inflight)
             if refusal is None:
                 for r in rows:
-                    r.a, r.b = new[r.key]
+                    if r.key in new:
+                        r.a, r.b = new[r.key]
+                if lease_ids:
+                    assert lease_id is not None
+                    db.add_all(
+                        AdmissionLease(counter_key=k, lease_id=lease_id, expires_at=now + lease_ttl)
+                        for k in lease_ids
+                    )
             return refusal
 
     async def aclose(self) -> None:

@@ -196,3 +196,14 @@ class AdmissionCounter(Base):
     key: Mapped[str] = mapped_column(String(512), primary_key=True)
     a: Mapped[float | None] = mapped_column(Float, nullable=True)
     b: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class AdmissionLease(Base):
+    """A call in flight under a concurrency limit (POL-012, ADR 0011). One row per
+    (counter, lease); ``expires_at`` (epoch seconds) frees the slot if a replica dies."""
+
+    __tablename__ = "admission_lease"
+
+    counter_key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    lease_id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
+    expires_at: Mapped[float] = mapped_column(Float, nullable=False)

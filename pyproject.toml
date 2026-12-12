@@ -24,6 +24,7 @@ dependencies = [
     "aiosqlite>=0.22.1",
     "azure-identity>=1.25",
     "redis>=6",
+    "opentelemetry-api>=1.30",
 ]
 
 [project.scripts]

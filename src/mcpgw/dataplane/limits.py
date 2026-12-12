@@ -64,6 +64,7 @@ class ToolLimits:
     max_response_bytes: int
     rate_total: Rate | None = None  # the server for all agents together (upstream protection)
     weight: int = 1  # units of rate and quota one call consumes (POL-010 e)
+    max_concurrency: int | None = None  # calls in flight to the server, all agents (POL-012)
 
 
 def effective(
@@ -85,6 +86,7 @@ def effective(
         rate_per_agent=rate(t.get("rate_per_agent")),
         rate_total=rate(s.get("rate_total")),
         weight=int(t.get("weight", 1)),
+        max_concurrency=int(s["max_concurrency"]) if s.get("max_concurrency") else None,
         timeout_seconds=float(t.get("timeout_seconds", s.get("timeout_seconds", timeout_seconds))),
         max_request_bytes=int(
             t.get("max_request_bytes", s.get("max_request_bytes", max_request_bytes))
@@ -106,6 +108,9 @@ class GatewayLimits:
     agent_calls_per_day: int | None = None
     destructive_calls_per_hour: int | None = None
     destructive_calls_per_day: int | None = None
+    # Calls in flight at once (POL-012). None = no limit.
+    agent_concurrency: int | None = None
+    server_concurrency: int | None = None
     timeout_seconds: float = 30.0
     max_request_bytes: int = 256 * 1024
     max_response_bytes: int = 4 * 1024 * 1024
