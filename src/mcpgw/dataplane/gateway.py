@@ -7,6 +7,7 @@ checks), the gateway owns governance.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import re
@@ -80,6 +81,37 @@ class GatewayDeps:
     collisions_reported: set[tuple[str, str, str]] = field(
         default_factory=set[tuple[str, str, str]]
     )
+
+
+# Per-call time breakdown (NFR-PERF-001): stages add milliseconds here while a tools/call
+# runs, and the audit event carries the result in detail["timing_ms"].
+@dataclass
+class _Timing:
+    started: float
+    stages: dict[str, float] = field(default_factory=dict[str, float])
+
+    def stamp(self, event: AuditEvent) -> None:
+        """Set the total latency and the breakdown; ``gateway`` is what the gateway itself
+        added (total minus the time spent waiting on the upstream)."""
+        event.latency_ms = round((time.perf_counter() - self.started) * 1000, 1)
+        upstream = self.stages.get("upstream", 0.0) + self.stages.get("tool_lookup", 0.0)
+        event.detail["timing_ms"] = {
+            **self.stages,
+            "total": event.latency_ms,
+            "gateway": round(max(event.latency_ms - upstream, 0.0), 2),
+        }
+
+
+_TIMING: contextvars.ContextVar[_Timing | None] = contextvars.ContextVar(
+    "mcpgw_timing", default=None
+)
+
+
+def _add_time(stage: str, since: float) -> None:
+    timing = _TIMING.get()
+    if timing is not None:
+        ms = (time.perf_counter() - since) * 1000
+        timing.stages[stage] = round(timing.stages.get(stage, 0.0) + ms, 2)
 
 
 SUSPENDED = "mcpgw.suspended"
@@ -306,8 +338,10 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 scopes, weight, lease_id=lease_id, lease_ttl=lease_ttl
             )
             deps.metrics.store("admit", time.perf_counter() - t0, ok=True)
+            _add_time("admission", t0)
         except AdmissionUnavailable as exc:
             deps.metrics.store("admit", time.perf_counter() - t0, ok=False)
+            _add_time("admission", t0)
             deps.metrics.decision("unavailable", reason="limit_store_unavailable", server=server)
             detail = {"store_error": str(exc)}
             if event is not None:
@@ -364,6 +398,9 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         event.policy_id = policy_id
         event.error_code = error_code
         event.detail.update(detail)
+        timing = _TIMING.get()
+        if timing is not None and event.method == "tools/call":
+            timing.stamp(event)
         deps.audit.emit(event)
 
     def rate_limited(
@@ -527,6 +564,8 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
         started = time.perf_counter()
+        timing = _Timing(started)
+        _TIMING.set(timing)  # this handler's own context: nothing to reset
         principal = await require_principal("tools/call", ctx)
         rid = _request_id(ctx)
         reg = deps.registry()
@@ -552,7 +591,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             event.decision = decision
             for k, v in kw.items():
                 setattr(event, k, v)
-            event.latency_ms = round((time.perf_counter() - started) * 1000, 1)
+            timing.stamp(event)
             deps.audit.emit(event)
 
         def refuse(code: int, policy_id: str, reason: str, error_code: str = "forbidden") -> None:
@@ -610,12 +649,14 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         # Look the tool up in the (cached) upstream listing for its annotations; a tool the
         # upstream does not list is still subject to policy, and the upstream decides.
         tool_def: types.Tool | None = None
+        t0 = time.perf_counter()
         try:
             matches = [
                 t for t in await deps.upstreams.list_tools(server) if t.name == upstream_tool
             ]
         except Exception:
             matches = []
+        _add_time("tool_lookup", t0)  # upstream time when the listing cache is cold
         if len(matches) > 1:  # SEC-006: ambiguous definition, never guess which one
             report_collision(deps, alias, exposed, "duplicate tool name")
             refuse(ERR_FORBIDDEN, COLLISION, "the upstream lists this tool name more than once")
@@ -638,6 +679,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     data={"policy_id": policy_id, "reason": reason, "request_id": rid},
                 )
 
+        t0 = time.perf_counter()
         decision: Decision = await deps.pdp.decide(
             _policy_input(
                 principal,
@@ -648,6 +690,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 rid,
             )
         )
+        _add_time("policy", t0)
         if not decision.allow:
             finish("deny", policy_id=decision.policy_id, error_code="forbidden")
             raise MCPError(
@@ -727,9 +770,15 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 circuit_open(event, finish, alias, rid, breaker.retry_after() or 1.0)
             assert permit is not None
             http = HttpOutcome()
+            t0 = time.perf_counter()
             try:
                 with anyio.fail_after(tool_limits.timeout_seconds), observe_http(http):
-                    result = await deps.upstreams.call_tool(server, upstream_tool, params.arguments)
+                    try:
+                        result = await deps.upstreams.call_tool(
+                            server, upstream_tool, params.arguments
+                        )
+                    finally:
+                        _add_time("upstream", t0)
             except TimeoutError:
                 breaker.failure(permit, reason="timeout")
                 finish(
