@@ -29,9 +29,18 @@ from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
 from mcpgw.credentials.store import SecretCache, secret_store_from
 from mcpgw.dataplane.admission import AdmissionStore, admission_store_from
+from mcpgw.dataplane.breaker import BreakerSettings
 from mcpgw.dataplane.egress import TransportFactory
-from mcpgw.dataplane.gateway import SCOPE_KEY, GatewayDeps, build_server, check_drift
+from mcpgw.dataplane.gateway import (
+    SCOPE_KEY,
+    GatewayDeps,
+    breakers_for,
+    build_server,
+    check_drift,
+)
+from mcpgw.dataplane.ingress import IngressLimitMiddleware
 from mcpgw.dataplane.limits import GatewayLimits, Rate
+from mcpgw.dataplane.metrics import TrafficMetrics
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, JwksFetcher
 from mcpgw.policy.opa import OpaPdp
@@ -263,8 +272,22 @@ def create_app(
     admission = admission_store or admission_store_from(
         settings.admission_store, replicas=settings.dataplane_replicas, sessions=sessions
     )
+    metrics = TrafficMetrics()
+    breakers = breakers_for(
+        BreakerSettings(
+            failure_threshold=settings.breaker_failure_threshold,
+            window_seconds=settings.breaker_window_seconds,
+            cooldown_seconds=settings.breaker_cooldown_seconds,
+            half_open_probes=settings.breaker_half_open_probes,
+        ),
+        audit_sink,
+        metrics,
+    )
+    metrics.breaker_states = breakers.states
     deps = GatewayDeps(
         admission=admission,
+        breakers=breakers,
+        metrics=metrics,
         registry=lambda: holder.current,
         pdp=policy,
         upstreams=upstreams,
@@ -278,6 +301,8 @@ def create_app(
             agent_calls_per_day=settings.agent_calls_per_day,
             destructive_calls_per_hour=settings.destructive_calls_per_hour,
             destructive_calls_per_day=settings.destructive_calls_per_day,
+            agent_concurrency=settings.agent_max_concurrency,
+            server_concurrency=settings.server_max_concurrency,
             timeout_seconds=settings.upstream_timeout_seconds,
             max_request_bytes=settings.max_request_bytes,
             max_response_bytes=settings.max_response_bytes,
@@ -387,9 +412,18 @@ def create_app(
             await engine.dispose()
 
     app = Starlette(routes=routes, lifespan=lifespan)
+    app.state.deps = deps  # tests and diagnostics
     # Outermost last: scope rewrite, then body limit, then auth audit around the MCP app.
     app.add_middleware(AuthAuditMiddleware, audit=audit_sink)
     app.add_middleware(BodyLimitMiddleware, limit=settings.max_http_body_bytes)
+    if settings.ingress_rate_per_client:
+        app.add_middleware(
+            IngressLimitMiddleware,
+            rate=Rate.parse(settings.ingress_rate_per_client),
+            trust_forwarded_for=settings.trust_forwarded_for,
+            metrics=metrics,
+            is_mcp_path=_is_mcp_path,
+        )
     app.add_middleware(ServerScopeMiddleware)
     return app
 

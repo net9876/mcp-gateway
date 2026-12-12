@@ -172,7 +172,7 @@ Each request passes through ordered stages. A stage can short-circuit with an MC
 
 ### 3.3 Traffic control (POL-005, POL-010..013, NFR-SCAL-005, NFR-AVAIL-006)
 
-Added 2026-12-12 after the requirements review in Collab task 01M9MGWK. Status: M3 has per-replica token buckets; everything else here is M6 work.
+Added 2026-12-12 after the requirements review in Collab task 01M9MGWK. Status: shared rates and quotas (M6c); leases, breaker, ingress limit and metrics (M6d). Open: the degraded mode under store outage, per agent+tool concurrency, and the effective-limit metric (ADR 0011, implementation notes).
 
 **Layers, cheapest first.**
 

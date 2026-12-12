@@ -1,0 +1,30 @@
+"""Fixtures shared by the unit tests."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from mcpgw.store.db import make_engine, sessionmaker, upgrade
+from mcpgw.store.models import AdmissionCounter, AdmissionLease
+
+
+@pytest.fixture
+async def admission_sql(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """SQLite by default; CI runs these on PostgreSQL (MCPGW_TEST_DATABASE_URL), where row
+    locks (SELECT ... FOR UPDATE) are what keep two replicas consistent."""
+    url = os.environ.get("MCPGW_TEST_DATABASE_URL") or (
+        f"sqlite+aiosqlite:///{tmp_path / 'admission.db'}"
+    )
+    engine = make_engine(url)
+    await upgrade(engine)
+    async with engine.begin() as conn:  # a shared PostgreSQL keeps rows between tests
+        await conn.execute(delete(AdmissionLease))
+        await conn.execute(delete(AdmissionCounter))
+    yield sessionmaker(engine)
+    await engine.dispose()

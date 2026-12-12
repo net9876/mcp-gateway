@@ -1,6 +1,6 @@
 # ADR 0011: Traffic control on a shared admission store
 
-- Status: accepted (design); implementation in M6c and M6d
+- Status: accepted; implemented in M6c (rates, quotas) and M6d (leases, breaker, ingress limit, metrics)
 - Date: 2026-12-12
 - Requirements: POL-005, POL-010, POL-011, POL-012, POL-013, NFR-SCAL-001, NFR-SCAL-005, NFR-AVAIL-006, OBS-006
 - Supersedes: the "per replica" consequence of ADR 0006
@@ -27,7 +27,16 @@ M3 (ADR 0006) added token buckets per agent, per agent and server, and per tool,
 
 ## Consequences
 
-- Each `tools/call` adds one PostgreSQL round trip and a short row lock. Latency is measured in M6c and reported against NFR-PERF-001. If it is too slow, the trigger for Redis in architecture §10.4 applies.
+- Each `tools/call` adds one PostgreSQL transaction for admission (rows locked in key order; leases counted under those locks) and one for releasing its lease. Latency is to be measured in the lab and reported against NFR-PERF-001. If it is too slow, the trigger for Redis in architecture §10.4 applies.
 - Gateway-wide limits are approximate (per-replica share). Per-agent caps are exact.
 - A crashed replica's leases block slots until their TTL expires; the upstream may still be running.
 - Per-task budgets, tenant/user/client scopes, adaptive throttling and multi-region consistency are R2/R3.
+
+## Implementation notes (M6d, 2026-12-12)
+
+- Leases live in `admission_lease (counter_key, lease_id, expires_at)` (migration 0007). Each gated call gets a fresh lease ID (not the JSON-RPC ID, which clients choose). The TTL is the tool timeout plus 30 s. Release runs in a shielded `finally` block, so it also runs when the client goes away; a release that fails leaves the lease to expire.
+- Concurrency scopes: per agent (`MCPGW_AGENT_MAX_CONCURRENCY`, default 16) and per server (`MCPGW_SERVER_MAX_CONCURRENCY`, default 64, tightened by manifest `limits.max_concurrency`). Per agent+tool is not implemented. A concurrency refusal is `-32004` with `policy_id` `mcpgw.concurrency_limited`.
+- The breaker reads upstream HTTP statuses from an `httpx` response hook, because the SDK turns a 5xx or 429 into a generic JSON-RPC error. An open circuit refuses with `-32002` (`mcpgw.circuit_open`) before admission, so it debits nothing. Transitions are audited as `upstream/breaker`.
+- The ingress limit (`MCPGW_INGRESS_RATE_PER_CLIENT`, off by default) is per replica and in memory. It keys on the socket peer, or on the right-most `X-Forwarded-For` entry when `MCPGW_TRUST_FORWARDED_FOR` is set. Its refusals are counted in metrics and not audited one by one.
+- Metrics use the OpenTelemetry API (`mcpgw.admission.*`, `mcpgw.breaker.*`); the exporter is OBS-001 work. Effective limits are not exported as metrics yet; refusals carry them in the audit.
+- Not done: the opt-in degraded mode of NFR-SCAL-005. Today every call fails closed while the store is down.

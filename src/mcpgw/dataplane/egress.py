@@ -15,8 +15,13 @@ custom network backend; tracked for M6 hardening (ADR 0003).
 
 from __future__ import annotations
 
+import contextvars
 import socket
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 
 import anyio
 import httpx2
@@ -116,4 +121,59 @@ def make_upstream_client(
         trust_env=False,
         auth=auth,
         headers=headers,
+        event_hooks={"response": [_observe_response]},
     )
+
+
+@dataclass
+class HttpOutcome:
+    """What the upstream answered at the HTTP level during one gateway call.
+
+    The SDK turns an HTTP 5xx or 429 into a generic JSON-RPC error, so the circuit breaker
+    (NFR-AVAIL-006) reads the status here instead.
+    """
+
+    overloaded: int | None = None  # the first 5xx or 429 status seen
+    retry_after: float | None = None
+
+
+_OUTCOME: contextvars.ContextVar[HttpOutcome | None] = contextvars.ContextVar(
+    "mcpgw_upstream_outcome", default=None
+)
+
+
+@contextmanager
+def observe_http(outcome: HttpOutcome) -> Iterator[HttpOutcome]:
+    """Record upstream HTTP statuses for the calls made inside this block (and the tasks
+    they start, which inherit the context) into ``outcome``."""
+    token = _OUTCOME.set(outcome)
+    try:
+        yield outcome
+    finally:
+        _OUTCOME.reset(token)
+
+
+async def _observe_response(response: httpx2.Response) -> None:
+    outcome = _OUTCOME.get()
+    status = response.status_code
+    if outcome is None or not (status >= 500 or status == 429):
+        return
+    if outcome.overloaded is None:
+        outcome.overloaded = status
+    wait = parse_retry_after(response.headers.get("retry-after"))
+    if wait is not None:
+        outcome.retry_after = max(outcome.retry_after or 0.0, wait)
+
+
+def parse_retry_after(value: str | None, *, now: float | None = None) -> float | None:
+    """``Retry-After`` as seconds (delta-seconds or an HTTP date), capped at one hour."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return min(float(value), 3600.0)
+    try:
+        when = parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError, IndexError):
+        return None
+    return min(max(when - (time.time() if now is None else now), 0.0), 3600.0)

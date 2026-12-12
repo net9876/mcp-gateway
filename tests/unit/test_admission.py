@@ -8,7 +8,6 @@ replicas.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +28,7 @@ from mcpgw.dataplane.admission import (
 )
 from mcpgw.dataplane.limits import Rate
 from mcpgw.registry.static import Grant, Registry
-from mcpgw.store.db import make_engine, sessionmaker, upgrade
+from mcpgw.store.db import make_engine, sessionmaker
 from tests.conftest import SAMPLE_CLIENT_ID, Issuer, make_registry, running_gateway
 
 pytestmark = pytest.mark.anyio
@@ -46,22 +45,14 @@ class Clock:
         return self.now
 
 
-@pytest.fixture
-async def sql(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'admission.db'}")
-    await upgrade(engine)
-    yield sessionmaker(engine)
-    await engine.dispose()
-
-
 @pytest.fixture(params=["memory", "database"])
 def store_and_clock(
-    request: pytest.FixtureRequest, sql: async_sessionmaker[AsyncSession]
+    request: pytest.FixtureRequest, admission_sql: async_sessionmaker[AsyncSession]
 ) -> tuple[AdmissionStore, Clock]:
     clock = Clock()
     if request.param == "memory":
         return MemoryAdmissionStore(clock=clock), clock
-    return SqlAdmissionStore(sql, clock=clock), clock
+    return SqlAdmissionStore(admission_sql, clock=clock), clock
 
 
 def rate(text: str) -> tuple[Rate, ...]:
@@ -132,9 +123,12 @@ async def test_weights_and_stricter_rates_both_apply(
 
 
 @pytest.mark.req("NFR-SCAL-001")
-async def test_two_replicas_share_one_cap(sql: async_sessionmaker[AsyncSession]) -> None:
+async def test_two_replicas_share_one_cap(admission_sql: async_sessionmaker[AsyncSession]) -> None:
     clock = Clock()
-    replicas = [SqlAdmissionStore(sql, clock=clock), SqlAdmissionStore(sql, clock=clock)]
+    replicas = [
+        SqlAdmissionStore(admission_sql, clock=clock),
+        SqlAdmissionStore(admission_sql, clock=clock),
+    ]
     s = [Scope("agent", ("agent", "a", "calls"), per_hour=10)]
     admitted = 0
 
@@ -240,9 +234,9 @@ async def test_server_total_rate_covers_all_agents(issuer: Issuer) -> None:
 
 @pytest.mark.req("NFR-SCAL-001")
 async def test_two_gateways_share_the_cap(
-    issuer: Issuer, sql: async_sessionmaker[AsyncSession]
+    issuer: Issuer, admission_sql: async_sessionmaker[AsyncSession]
 ) -> None:
-    shared = SqlAdmissionStore(sql)
+    shared = SqlAdmissionStore(admission_sql)
     async with (
         running_gateway(issuer, admission_store=shared, agent_calls_per_hour=2) as a,
         running_gateway(issuer, admission_store=shared, agent_calls_per_hour=2) as b,
@@ -257,7 +251,10 @@ async def test_two_gateways_share_the_cap(
 
 
 class BrokenStore:
-    async def admit(self, scopes: Any, weight: int = 1) -> None:
+    async def admit(self, scopes: Any, weight: int = 1, **_: Any) -> None:
+        raise AdmissionUnavailable("OperationalError")
+
+    async def release(self, lease_id: str) -> None:
         raise AdmissionUnavailable("OperationalError")
 
     async def aclose(self) -> None:
@@ -276,3 +273,81 @@ async def test_store_outage_fails_closed(issuer: Issuer) -> None:
         event = gw.audit.events[-1]
         assert (event.decision, event.error_code) == ("error", "limit_store_unavailable")
         assert gw.upstream.calls == []
+
+
+# --- M6d: concurrency leases (POL-012) --------------------------------------------------
+
+
+@pytest.mark.req("POL-012")
+async def test_concurrency_lease_is_held_until_release(
+    store_and_clock: tuple[AdmissionStore, Clock],
+) -> None:
+    store, _ = store_and_clock
+    scope = [Scope("agent", ("agent", "a1", "calls"), concurrency=2)]
+    assert await store.admit(scope, lease_id="l1") is None
+    assert await store.admit(scope, lease_id="l2") is None
+    refusal = await store.admit(scope, lease_id="l3")
+    assert refusal is not None
+    assert (refusal.kind, refusal.scope, refusal.limit) == ("concurrency", "agent", "2 in flight")
+    await store.release("l1")
+    await store.release("l1")  # idempotent: a double release frees nothing extra
+    assert await store.admit(scope, lease_id="l4") is None
+    assert await store.admit(scope, lease_id="l5") is not None
+
+
+@pytest.mark.req("POL-012")
+async def test_expired_lease_frees_its_slot(store_and_clock: tuple[AdmissionStore, Clock]) -> None:
+    store, clock = store_and_clock
+    scope = [Scope("server", ("server", "s"), concurrency=1)]
+    assert await store.admit(scope, lease_id="crashed", lease_ttl=60) is None
+    assert await store.admit(scope, lease_id="next", lease_ttl=60) is not None
+    clock.now += 60  # the replica holding "crashed" died; its TTL ran out
+    assert await store.admit(scope, lease_id="next", lease_ttl=60) is None
+
+
+@pytest.mark.req("POL-010")
+@pytest.mark.req("POL-012")
+async def test_concurrency_refusal_debits_no_rate(
+    store_and_clock: tuple[AdmissionStore, Clock],
+) -> None:
+    store, _ = store_and_clock
+    scopes = [
+        Scope("agent+server", ("agent", "a1", "server", "s"), (Rate(2, 60),)),
+        Scope("agent", ("agent", "a1", "calls"), concurrency=1),
+    ]
+    assert await store.admit(scopes, lease_id="l1") is None
+    refused = await store.admit(scopes, lease_id="l2")
+    assert refused is not None and refused.kind == "concurrency"
+    await store.release("l1")
+    assert await store.admit(scopes, lease_id="l3") is None  # the refusal used no token
+    await store.release("l3")
+    refused = await store.admit(scopes, lease_id="l4")
+    assert refused is not None and refused.kind == "rate"
+
+
+async def test_concurrency_needs_a_lease_id(store_and_clock: tuple[AdmissionStore, Clock]) -> None:
+    store, _ = store_and_clock
+    with pytest.raises(ValueError, match="lease_id"):
+        await store.admit([Scope("agent", ("agent", "a1", "calls"), concurrency=1)])
+
+
+@pytest.mark.req("POL-012")
+@pytest.mark.req("NFR-SCAL-001")
+async def test_two_replicas_share_concurrency(
+    admission_sql: async_sessionmaker[AsyncSession],
+) -> None:
+    """Many calls race on two stores sharing one database; never more than the limit."""
+    clock = Clock()
+    replicas = [SqlAdmissionStore(admission_sql, clock=clock) for _ in range(2)]
+    scope = [Scope("agent", ("agent", "a1", "calls"), concurrency=3)]
+    admitted: list[str] = []
+
+    async def attempt(i: int) -> None:
+        lease = f"l{i}"
+        if await replicas[i % 2].admit(scope, lease_id=lease) is None:
+            admitted.append(lease)
+
+    async with anyio.create_task_group() as tg:
+        for i in range(12):
+            tg.start_soon(attempt, i)
+    assert len(admitted) == 3

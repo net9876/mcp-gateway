@@ -113,6 +113,22 @@ class Settings(BaseSettings):
     agent_calls_per_day: int | None = None
     destructive_calls_per_hour: int | None = None
     destructive_calls_per_day: int | None = None
+    # Calls in flight at once (POL-012); examples, not approved defaults. None = no limit.
+    agent_max_concurrency: int | None = Field(default=16, ge=1)
+    server_max_concurrency: int | None = Field(default=64, ge=1)
+    # Circuit breaker per upstream, per replica (NFR-AVAIL-006). Threshold 0 = off.
+    breaker_failure_threshold: int = Field(default=5, ge=0)
+    breaker_window_seconds: float = Field(default=60.0, gt=0)
+    breaker_cooldown_seconds: float = Field(default=30.0, gt=0)
+    breaker_half_open_probes: int = Field(default=1, ge=1)
+    # Abuse limit on the HTTP endpoint before auth (POL-013), per client address and per
+    # replica; HTTP 429 + Retry-After. None = off.
+    ingress_rate_per_client: str | None = None
+    trust_forwarded_for: bool = Field(
+        default=False,
+        description="Key the ingress limit on the address the trusted proxy appended to "
+        "X-Forwarded-For (Container Apps ingress), not on the socket peer.",
+    )
     # Where counters live (ADR 0011). "memory" is refused with more than one replica.
     admission_store: Literal["memory", "database"] = "memory"
     dataplane_replicas: int = Field(
