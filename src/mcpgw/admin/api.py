@@ -21,13 +21,14 @@ from typing import Any
 from mcp.server.auth.provider import TokenVerifier
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from mcpgw.audit.events import AuditEvent, AuditSink
 from mcpgw.identity.tokens import Principal, principal_from
-from mcpgw.registry.static import Registry, RegistryError
+from mcpgw.registry.static import Registry, RegistryError, pick_remote
 from mcpgw.store import admin
 from mcpgw.store import models as m
 from mcpgw.store.apply import ApplyError, apply_all
@@ -46,6 +47,11 @@ class AdminDeps:
     registry_dir: Path
     namespace: str
     refresh: Callable[[], Awaitable[Any]]
+
+
+def _transport(row: m.Server) -> str | None:
+    remote = pick_remote([(e.transport, e.url) for e in row.endpoints])
+    return remote[0] if remote else None
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -87,7 +93,13 @@ def admin_routes(deps: AdminDeps) -> list[Route]:
     async def servers(_: Request, __: Principal) -> JSONResponse:
         reg = deps.registry()
         async with deps.sessions() as s:
-            rows = (await s.scalars(select(m.Server).order_by(m.Server.alias))).all()
+            rows = (
+                await s.scalars(
+                    select(m.Server)
+                    .options(selectinload(m.Server.endpoints))
+                    .order_by(m.Server.alias)
+                )
+            ).all()
         return JSONResponse(
             [
                 {
@@ -97,6 +109,9 @@ def admin_routes(deps: AdminDeps) -> list[Route]:
                     "suspended": reg.suspended("server", r.alias),
                     "tier": r.tier,
                     "version": r.version,
+                    # PROTO-005: the transport the gateway uses; "sse" is deprecated.
+                    "transport": (t := _transport(r)),
+                    "deprecated_transport": t == "sse",
                     "probe": {
                         "at": r.probe_at.isoformat() if r.probe_at else None,
                         "protocol_version": r.probe_protocol_version,

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer
+from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer, pick_remote
 from mcpgw.store import models as m
 
 
@@ -34,12 +34,13 @@ async def load_registry_from_db(
         .order_by(m.Server.alias)
     )
     for row in servers:
-        http = [e for e in row.endpoints if e.transport == "streamable-http"]
-        if not http:
+        remote = pick_remote([(e.transport, e.url) for e in row.endpoints])
+        if remote is None:
             continue
         reg.servers[row.alias] = UpstreamServer(
             alias=row.alias,
-            url=http[0].url,
+            url=remote[1],
+            transport=remote[0],
             # A suspended server is also "suspended" for the policy engine (defence in depth).
             state="suspended" if reg.suspended("server", row.alias) else row.lifecycle,  # type: ignore[arg-type]
             tier=row.tier,

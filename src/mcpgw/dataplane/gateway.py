@@ -412,6 +412,9 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         if server is None or not upstream_tool:
             finish("deny", error_code="unknown_tool", policy_id="gateway.routing")
             raise MCPError(ERR_UNKNOWN_TOOL, f"Unknown tool: {exposed}")
+        if server.transport != "streamable-http":
+            # PROTO-005: usage of deprecated transports is measured to drive retirement.
+            event.detail["upstream_transport"] = server.transport
 
         # LIFE-003 kill switch: checked before anything reaches the upstream or the PDP.
         if reg.suspended("server", alias) or reg.suspended("tool", f"{alias}.{upstream_tool}"):

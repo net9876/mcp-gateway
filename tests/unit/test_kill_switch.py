@@ -238,6 +238,8 @@ async def test_admin_api_requires_admin_role(issuer: Issuer, tmp_path: Path) -> 
         async with http(a, issuer.token(azp=ADMIN_CLIENT_ID, roles=("Mcp.Admin",))) as h:
             servers = (await h.get("/admin/v1/servers")).json()
             assert [(s["alias"], s["suspended"]) for s in servers] == [("stub", False)]
+            assert servers[0]["transport"] == "streamable-http"
+            assert servers[0]["deprecated_transport"] is False
             bad = await h.post(
                 "/admin/v1/suspensions", json={"kind": "server", "target": "nope", "reason": "x"}
             )

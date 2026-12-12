@@ -1,9 +1,10 @@
-"""Upstream MCP client adapter (Streamable HTTP) built on the official SDK ``Client``.
+"""Upstream MCP client adapter built on the official SDK ``Client``.
 
-M1 opens one upstream connection per gateway request. With ``mode="auto"`` the SDK
-probes ``server/discover`` and falls back to ``initialize`` for 2025-era servers, so the
-gateway talks to either protocol era without its own negotiation code. Connection
-pooling and the legacy-SSE/stdio adapters are M3/M5 (see ADR 0002).
+One upstream connection per gateway request. Streamable HTTP uses ``mode="auto"``: the
+SDK probes ``server/discover`` and falls back to ``initialize`` for 2025-era servers, so
+the gateway talks to either protocol era without its own negotiation code. Legacy
+HTTP+SSE servers (2024-11-05, PROTO-005) use the SDK's SSE client with the handshake
+model. Both go through the same egress-restricted HTTP client settings (SEC-003).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import anyio
 import httpx2
 import mcp_types as types
 from mcp import Client
+from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from mcpgw.credentials.store import SecretCache
@@ -50,6 +52,16 @@ class UpstreamPool:
         self._tools: dict[str, tuple[float, list[types.Tool]]] = {}
         self._locks: dict[str, anyio.Lock] = {}
 
+    def _new_http(self, server: UpstreamServer) -> httpx2.AsyncClient:
+        return make_upstream_client(
+            server.allowed_hosts,
+            timeout=self._timeout,
+            private_network=server.private_network,
+            transport_factory=self._transport_factory,
+            auth=auth_for(server.credential, self._secrets),
+            headers=server.headers,
+        )
+
     def _http_for(self, server: UpstreamServer) -> httpx2.AsyncClient:
         key = (
             server.alias,
@@ -57,25 +69,37 @@ class UpstreamPool:
         )
         client = self._http.get(key)
         if client is None:
-            client = make_upstream_client(
-                server.allowed_hosts,
-                timeout=self._timeout,
-                private_network=server.private_network,
-                transport_factory=self._transport_factory,
-                auth=auth_for(server.credential, self._secrets),
-                headers=server.headers,
-            )
+            client = self._new_http(server)
             self._http[key] = client
         return client
 
     @asynccontextmanager
     async def session(self, server: UpstreamServer) -> AsyncIterator[Client]:
-        transport = streamable_http_client(
-            server.url, http_client=self._http_for(server), terminate_on_close=True
-        )
+        if server.transport == "sse":
+            # The SSE client owns (and closes) its HTTP client: one per connection,
+            # built with the same egress allow-list, credential and headers.
+            def factory(
+                headers: dict[str, str] | None = None,
+                timeout: httpx2.Timeout | None = None,
+                auth: httpx2.Auth | None = None,
+            ) -> httpx2.AsyncClient:
+                return self._new_http(server)
+
+            transport = sse_client(
+                server.url,
+                timeout=self._timeout,
+                sse_read_timeout=self._timeout,
+                httpx_client_factory=factory,
+            )
+            mode = "legacy"
+        else:
+            transport = streamable_http_client(
+                server.url, http_client=self._http_for(server), terminate_on_close=True
+            )
+            mode = "auto"
         async with Client(
             transport,
-            mode="auto",
+            mode=mode,
             client_info=GATEWAY_CLIENT_INFO,
             read_timeout_seconds=self._timeout,
             cache=None,

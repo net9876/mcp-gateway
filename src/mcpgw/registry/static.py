@@ -58,6 +58,21 @@ class UpstreamServer:
     limits: dict[str, Any] | None = None  # POL-005/006 overrides, see dataplane/limits.py
     credential: dict[str, str] | None = None  # IDN-003: mode, secret name, header
     headers: dict[str, str] | None = None  # static upstream_headers
+    # PROTO-005: "sse" = legacy HTTP+SSE (2024-11-05), deprecated, used only when the
+    # server has no streamable-http remote.
+    transport: str = "streamable-http"
+
+
+UPSTREAM_TRANSPORTS = ("streamable-http", "sse")  # preference order
+
+
+def pick_remote(remotes: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """The (transport, url) the gateway uses: Streamable HTTP when offered, else SSE."""
+    for transport in UPSTREAM_TRANSPORTS:
+        for kind, url in remotes:
+            if kind == transport:
+                return kind, url
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,14 +135,13 @@ def load_server(
     validate_server(doc, namespace=namespace, source=path.name, require_pins=strict)
     gov = governance(doc, namespace)
     assert gov is not None
-    remotes = [r for r in doc["remotes"] if r["type"] == "streamable-http"]
-    if not remotes:
-        raise ManifestError(
-            path.name, ["remotes: no streamable-http remote (legacy SSE arrives in M5)"]
-        )
+    remote = pick_remote([(str(r["type"]), str(r["url"])) for r in doc["remotes"]])
+    if remote is None:
+        raise ManifestError(path.name, ["remotes: no streamable-http or sse remote"])
     return UpstreamServer(
         alias=str(gov["alias"]),
-        url=str(remotes[0]["url"]),
+        url=remote[1],
+        transport=remote[0],
         state=gov["lifecycle"],
         tier=str(gov["tier"]),
         hosting=str(gov["hosting"]),
