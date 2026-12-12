@@ -171,3 +171,16 @@ class RegistryState(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     generation: Mapped[int] = mapped_column(default=0)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class ClientSession(Base):
+    """2025-era client sessions (PROTO-003) when ``MCPGW_STATE_STORE=database``."""
+
+    __tablename__ = "client_session"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(255))
+    endpoint: Mapped[str] = mapped_column(String(40))
+    protocol_version: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(default=utcnow, index=True)

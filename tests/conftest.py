@@ -29,6 +29,7 @@ from mcpgw.config import Settings
 from mcpgw.credentials.store import SecretCache
 from mcpgw.policy.pdp import Decision
 from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer
+from mcpgw.sessions.store import StateStore
 
 TENANT = "00000000-0000-0000-0000-00000000test"  # gitleaks:allow - synthetic, not a real tenant
 ISSUER = f"https://login.example.test/{TENANT}/v2.0"
@@ -246,10 +247,12 @@ class Harness:
         )
 
     @asynccontextmanager
-    async def client(self, token: str, url: str = GATEWAY_URL) -> AsyncIterator[Client]:
+    async def client(
+        self, token: str, url: str = GATEWAY_URL, *, mode: str = "auto"
+    ) -> AsyncIterator[Client]:
         async with (
             self.http(token) as http,
-            Client(streamable_http_client(url, http_client=http), mode="auto", cache=None) as c,
+            Client(streamable_http_client(url, http_client=http), mode=mode, cache=None) as c,
         ):
             yield c
 
@@ -262,6 +265,7 @@ async def running_gateway(
     upstream: Upstream | None = None,
     real_network: bool = False,
     secrets: SecretCache | None = None,
+    state_store: StateStore | None = None,
     **settings_overrides: Any,
 ) -> AsyncIterator[Harness]:
     audit = MemorySink()
@@ -288,6 +292,7 @@ async def running_gateway(
         audit=audit,
         jwks_fetcher=fetch_jwks,
         secrets=secrets,
+        state_store=state_store,
         upstream_transport=None
         if real_network
         else (lambda: httpx2.ASGITransport(app=upstream.app)),

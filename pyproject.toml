@@ -23,6 +23,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "aiosqlite>=0.22.1",
     "azure-identity>=1.25",
+    "redis>=6",
 ]
 
 [project.scripts]
@@ -36,6 +37,7 @@ dev = [
     "cryptography>=46",
     "anyio>=4.16",
     "types-jsonschema>=4.26.0.20261006",
+    "fakeredis>=2.41.0",
 ]
 
 [build-system]

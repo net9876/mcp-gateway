@@ -91,6 +91,15 @@ class Settings(BaseSettings):
         default=None, description="Client ID of the gateway's user-assigned managed identity."
     )
     secret_cache_seconds: float = 300.0
+    # --- 2025-era client sessions (PROTO-003, ADR 0009) -----------------------------------
+    state_store: Literal["memory", "database", "redis"] = Field(
+        default="memory",
+        description="Where client sessions live. memory = this replica only; database or "
+        "redis = shared, needed when more than one data-plane replica runs.",
+    )
+    redis_url: str | None = None
+    session_idle_seconds: float = 3600.0
+    max_sessions: int | None = Field(default=10_000, description="memory store only")
     # --- Limits (POL-005, POL-006); manifests can override per server and tool -----------
     rate_limit_per_agent: str | None = Field(
         default="300/min", description="All requests of one agent, per replica. None = off."

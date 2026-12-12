@@ -36,6 +36,8 @@ from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, Jw
 from mcpgw.policy.opa import OpaPdp
 from mcpgw.policy.pdp import PolicyDecisionPoint
 from mcpgw.registry.static import Registry, load_registry
+from mcpgw.sessions.handshake import HandshakeSessions
+from mcpgw.sessions.store import StateStore, state_store_from
 from mcpgw.store.db import make_engine
 from mcpgw.store.db import sessionmaker as db_sessionmaker
 from mcpgw.store.sync import RegistryHolder, bootstrap
@@ -207,6 +209,7 @@ def create_app(
     jwks_fetcher: JwksFetcher | None = None,
     upstream_transport: TransportFactory | None = None,
     secrets: SecretCache | None = None,
+    state_store: StateStore | None = None,
 ) -> Starlette:
     settings = settings or Settings()
     if not settings.tenant_id and not settings.issuer:
@@ -275,8 +278,18 @@ def create_app(
     async def healthz(_: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
+    # PROTO-003: the SDK serves every request statelessly; HandshakeSessions keeps the
+    # 2025-era sessions in a store shared by all replicas (ADR 0009).
+    store = state_store or state_store_from(
+        settings.state_store,
+        idle_seconds=settings.session_idle_seconds,
+        max_sessions=settings.max_sessions,
+        redis_url=settings.redis_url,
+        sessions=sessions,
+    )
     mcp_app = server.streamable_http_app(
         streamable_http_path="/mcp",
+        stateless_http=True,
         host=settings.bind_host,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
@@ -291,6 +304,12 @@ def create_app(
         ),
         token_verifier=verifier,
     )
+    manager = server.session_manager
+    # The SDK types this attribute as its body-limit wrapper; any ASGI app works here.
+    sessions_layer: Any = HandshakeSessions(
+        manager.asgi_app, store, audit_sink, manager.security_settings
+    )
+    manager.asgi_app = sessions_layer
 
     async def push_policy_data(reg: Registry) -> None:
         try:
@@ -351,6 +370,7 @@ def create_app(
             yield
             tg.cancel_scope.cancel()
         await upstreams.aclose()
+        await store.aclose()
         if engine is not None:
             await engine.dispose()
 
