@@ -121,6 +121,11 @@ class Settings(BaseSettings):
     breaker_window_seconds: float = Field(default=60.0, gt=0)
     breaker_cooldown_seconds: float = Field(default=30.0, gt=0)
     breaker_half_open_probes: int = Field(default=1, ge=1)
+    # Audit hash chain in the registry database (AUD-003, ADR 0012); off without a database.
+    audit_chain: bool = True
+    audit_chain_flush_seconds: float = Field(default=1.0, gt=0)
+    audit_chain_batch: int = Field(default=500, ge=1, le=10000)
+    audit_chain_max_pending: int = Field(default=100_000, ge=1)
     # Abuse limit on the HTTP endpoint before auth (POL-013), per client address and per
     # replica; HTTP 429 + Retry-After. None = off.
     ingress_rate_per_client: str | None = None

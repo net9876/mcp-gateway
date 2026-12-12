@@ -25,6 +25,7 @@ from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcpgw.admin.api import AdminDeps, admin_routes
+from mcpgw.audit.chain import AuditChainWriter, ChainedSink
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
 from mcpgw.credentials.store import SecretCache, secret_store_from
@@ -243,7 +244,12 @@ def create_app(
     serve_mcp = settings.role != "controlplane"
     serve_admin = settings.role != "dataplane"
     sessions = db_sessionmaker(engine) if engine else None
-    audit_sink = audit or StdoutJsonSink()
+    audit_sink: AuditSink = audit or StdoutJsonSink()
+    chain: AuditChainWriter | None = None
+    if sessions is not None and settings.audit_chain:  # AUD-003, ADR 0012
+        chained = ChainedSink(audit_sink, max_pending=settings.audit_chain_max_pending)
+        chain = AuditChainWriter(chained, sessions, batch=settings.audit_chain_batch)
+        audit_sink = chained
     policy = pdp or OpaPdp(settings.opa_url, timeout=settings.opa_timeout_seconds)
     upstreams = UpstreamPool(
         timeout=settings.upstream_timeout_seconds,
@@ -403,6 +409,8 @@ def create_app(
                 tg.start_soon(_drift_loop, deps, settings.drift_check_seconds)
             if engine is not None and settings.registry_refresh_seconds > 0:
                 tg.start_soon(refresh_loop, settings.registry_refresh_seconds)
+            if chain is not None:
+                tg.start_soon(chain.run, settings.audit_chain_flush_seconds)
             yield
             tg.cancel_scope.cancel()
         await upstreams.aclose()
@@ -413,6 +421,7 @@ def create_app(
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.deps = deps  # tests and diagnostics
+    app.state.audit_chain = chain
     # Outermost last: scope rewrite, then body limit, then auth audit around the MCP app.
     app.add_middleware(AuthAuditMiddleware, audit=audit_sink)
     app.add_middleware(BodyLimitMiddleware, limit=settings.max_http_body_bytes)

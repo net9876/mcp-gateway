@@ -236,6 +236,38 @@ def _kill_switch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _anchor(value: str) -> tuple[int, str]:
+    seq, _, digest = value.partition(":")
+    if not seq.isdigit() or len(digest) != 64:
+        raise argparse.ArgumentTypeError(
+            "expected SEQ:SHA256HEX, e.g. a segment line's last_seq:hash"
+        )
+    return int(seq), digest.lower()
+
+
+def _audit_verify(args: argparse.Namespace) -> int:
+    """Recompute the audit hash chain (AUD-003); exit 1 when it is broken."""
+    import json
+    from dataclasses import asdict
+
+    import anyio
+
+    from mcpgw.audit.chain import verify
+    from mcpgw.store.db import make_engine, sessionmaker
+
+    async def run() -> dict[str, object]:
+        engine = make_engine(_database_url(args))
+        try:
+            report = await verify(sessionmaker(engine), from_seq=args.from_seq, anchors=args.anchor)
+        finally:
+            await engine.dispose()
+        return asdict(report)
+
+    out = anyio.run(run)
+    print(json.dumps(out, indent=2))
+    return 0 if out["ok"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mcpgw")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -290,6 +322,19 @@ def main(argv: list[str] | None = None) -> int:
     p_up = dbs.add_parser("upgrade", help="run migrations to the latest revision")
     p_up.add_argument("--database-url", default=None)
     p_up.set_defaults(func=_db_upgrade)
+    p_au = sub.add_parser("audit", help="audit hash chain")
+    aud = p_au.add_subparsers(dest="audit_cmd", required=True)
+    p_av = aud.add_parser("verify", help="recompute the hash chain in the database")
+    p_av.add_argument("--from-seq", type=int, default=1)
+    p_av.add_argument(
+        "--anchor",
+        type=_anchor,
+        action="append",
+        default=[],
+        help="SEQ:HASH that must match (from a segment line or an export manifest)",
+    )
+    p_av.add_argument("--database-url", default=None)
+    p_av.set_defaults(func=_audit_verify)
     args = parser.parse_args(argv)
     return int(args.func(args))
 

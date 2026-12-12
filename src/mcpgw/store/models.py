@@ -1,7 +1,7 @@
 """Registry database schema (SQLAlchemy 2). PostgreSQL in deployments, SQLite in tests.
 
 The database is a cache of the Git manifests plus runtime state (DEC-08): everything
-except tool inventory, suspensions and the admin audit can be rebuilt with
+except tool inventory, suspensions, the admin audit and the audit chain can be rebuilt with
 ``mcpgw manifest apply --all``.
 """
 
@@ -10,7 +10,18 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -207,3 +218,30 @@ class AdmissionLease(Base):
     counter_key: Mapped[str] = mapped_column(String(512), primary_key=True)
     lease_id: Mapped[str] = mapped_column(String(64), primary_key=True, index=True)
     expires_at: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class AuditRecord(Base):
+    """The audit hash chain (AUD-003, ADR 0012). ``line`` is the exact JSON line the
+    replica wrote to stdout; ``hash`` = SHA-256(previous hash + "\\n" + line). ``seq`` has
+    no gaps: writers append under the lock on ``audit_chain_head``. On PostgreSQL a
+    trigger refuses UPDATE, DELETE and TRUNCATE (migration 0008)."""
+
+    __tablename__ = "audit_record"
+
+    seq: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer(), "sqlite"), primary_key=True, autoincrement=False
+    )
+    recorded_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+    instance: Mapped[str] = mapped_column(String(128))
+    line: Mapped[str] = mapped_column(Text)
+    hash: Mapped[str] = mapped_column(String(64))
+
+
+class AuditChainHead(Base):
+    """Single row (id 1): the last ``seq`` and ``hash``. Locked while a batch is appended."""
+
+    __tablename__ = "audit_chain_head"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    seq: Mapped[int] = mapped_column(BigInteger().with_variant(Integer(), "sqlite"), default=0)
+    hash: Mapped[str] = mapped_column(String(64))
