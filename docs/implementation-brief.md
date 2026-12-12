@@ -189,9 +189,21 @@ Acceptance: requirements §11 criteria 1 and 2 (with `server-everything` as the 
 
 ### M6: Hardening
 
-Audit hash chain in PostgreSQL + daily export to an immutable blob container (AUD-003); DLP R1 subset (secrets and PAN in arguments/results, SEC-010); security regression tests per SEC requirement (NFR-TEST-003); OPA shadow mode (POL-004); onboard `minibank-policy-mcp` and `minibank-mcp-l2` via the full procedure.
+Small PRs, in this order (updated 2026-12-12 after the traffic-control review, Collab task 01M9MGWK):
 
-Acceptance: requirements §11 criteria 3, 4 and 7; an evidence bundle per onboarded server (ONB-008).
+| PR | Scope | Requirements |
+|---|---|---|
+| M6a | Requirements, architecture §3.3, ADR 0011 (this plan) | POL-005, POL-010..013, NFR-SCAL-001/005, NFR-AVAIL-006/007, OBS-006 |
+| M6b | Signed images: cosign keyless in `build-image.yml`, verify before deploy (owner decision 2026-12-12) | NFR-SEC-001, acceptance 2 |
+| M6c | `AdmissionStore` port (memory, PostgreSQL); all-or-nothing multi-scope admission; hour/day UTC quotas; tool weights; destructive cap; replica guard; fail-closed on store outage; deterministic-clock tests | POL-005, POL-010, POL-011, NFR-SCAL-001, NFR-SCAL-005 |
+| M6d | Concurrency leases (agent, server bulkhead); circuit breaker per upstream; `-32007`; HTTP 429 + `Retry-After` at the endpoint; audit and OTel metrics; two-replica integration tests | POL-012, POL-013, NFR-AVAIL-004/006, OBS-006, acceptance 10 |
+| M6e | Audit hash chain in PostgreSQL + daily export to an immutable blob container | AUD-003, acceptance 7 |
+| M6f | DLP R1 subset (secrets and PAN in arguments/results); OPA shadow mode | SEC-010, POL-004 |
+| M6g | Security regression tests per SEC requirement; onboard `minibank-policy-mcp` and `minibank-mcp-l2` via the full procedure | NFR-TEST-003, ONB-008 |
+
+Redis is not part of M6: the lab keeps PostgreSQL (owner decision 2026-12-12). The Redis `AdmissionStore` and the 2,000 req/s load test move to R2 together with adaptive throttling (NFR-AVAIL-007).
+
+Acceptance: requirements §11 criteria 2, 3, 4, 7 and 10; an evidence bundle per onboarded server (ONB-008). A feature counts as done when its tests pass, not when it is described here.
 
 ## 5. Baseline policy for M1 (OPA)
 
