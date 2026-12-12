@@ -7,6 +7,7 @@ checks), the gateway owns governance.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -22,6 +23,7 @@ from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.shared.exceptions import MCPError
 from mcp_types.jsonrpc import MISSING_REQUIRED_CLIENT_CAPABILITY
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
 from mcpgw.dataplane import pins
@@ -446,6 +448,9 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             else:
                 visible.append(stamp(t, s, name))
         denied_by = sorted({d.policy_id for d in decisions if not d.allow})
+        # A 2026 upstream may describe output with any JSON Schema; 2025-era clients only
+        # accept an object schema, and one such tool would fail the whole list for them.
+        visible, dropped = _for_client_era(_protocol_version(ctx), visible)
         deps.audit.emit(
             AuditEvent(
                 method="tools/list",
@@ -461,6 +466,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     "visible": len(visible),
                     "filtered": len(candidates) - len(visible),
                     **({"upstream_errors": upstream_errors} if upstream_errors else {}),
+                    **({"output_schemas_dropped": dropped} if dropped else {}),
                 },
             )
         )
@@ -718,6 +724,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 f"Tool result is {size} bytes, limit {tool_limits.max_response_bytes}",
                 data={"policy_id": "mcpgw.payload_limit", "request_id": rid},
             )
+        result = _result_for_client_era(_protocol_version(ctx), result, event.detail)
         finish(
             "allow",
             policy_id=decision.policy_id,
@@ -740,3 +747,41 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
 
 def _rates(*rates: Rate | None) -> tuple[Rate, ...]:
     return tuple(r for r in rates if r is not None)
+
+
+def _protocol_version(ctx: Any) -> str | None:
+    version = getattr(ctx, "protocol_version", None)
+    return version if isinstance(version, str) else None
+
+
+def _legacy(version: str | None) -> bool:
+    return version is not None and version not in MODERN_PROTOCOL_VERSIONS
+
+
+def _for_client_era(version: str | None, tools: list[types.Tool]) -> tuple[list[types.Tool], int]:
+    """Drop output schemas a 2025-era client cannot accept (their type must be "object")."""
+    if not _legacy(version):
+        return tools, 0
+    out: list[types.Tool] = []
+    dropped = 0
+    for t in tools:
+        schema = t.output_schema
+        if schema is not None and schema.get("type") != "object":
+            t = t.model_copy(update={"output_schema": None})
+            dropped += 1
+        out.append(t)
+    return out, dropped
+
+
+def _result_for_client_era(
+    version: str | None, result: types.CallToolResult, detail: dict[str, Any]
+) -> types.CallToolResult:
+    """2025-era results carry structuredContent only as an object; keep other JSON as text."""
+    sc = result.structured_content
+    if not _legacy(version) or sc is None or isinstance(sc, dict):
+        return result
+    content = list(result.content)
+    if not content:
+        content = [types.TextContent(type="text", text=json.dumps(sc, ensure_ascii=False))]
+    detail["structured_content_dropped"] = True
+    return result.model_copy(update={"structured_content": None, "content": content})
