@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 import anyio
-from sqlalchemy import delete, func, select
+from sqlalchemy import Table, bindparam, delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -241,6 +241,10 @@ class MemoryAdmissionStore:
         return None
 
 
+# The Core table: a plain executemany for the counter update, without ORM bulk rules.
+_COUNTER: Table = AdmissionCounter.__table__  # pyright: ignore[reportAssignmentType]
+
+
 class SqlAdmissionStore:
     """Table ``admission_counter``; one transaction per admission, rows locked in key order."""
 
@@ -286,29 +290,22 @@ class SqlAdmissionStore:
     async def _admit(
         self, counters: list[_Counter], weight: int, lease_id: str | None, lease_ttl: float
     ) -> Refusal | None:
+        """Round trips per admission (NFR-PERF-001): BEGIN, one upsert that creates missing
+        counters and locks all of them, one lease count (concurrency only), the writes,
+        COMMIT. Expired leases are deleted only when the count finds some."""
         ids = [c.id for c in counters]
         lease_ids = [c.id for c in counters if c.lease]
         async with self._sessions.begin() as db:
-            dialect = db.get_bind().dialect.name
-            insert = _insert_for(dialect)
-            await db.execute(
-                insert(AdmissionCounter)
-                .values([{"key": k, "a": None, "b": 0.0} for k in ids])
-                .on_conflict_do_nothing(index_elements=["key"])
+            insert = _insert_for(db.get_bind().dialect.name)
+            # ON CONFLICT DO UPDATE locks an existing row like SELECT ... FOR UPDATE, and the
+            # VALUES are in sorted key order, so the lock order (no deadlocks) is unchanged.
+            stmt = insert(AdmissionCounter).values([{"key": k, "a": None, "b": 0.0} for k in ids])
+            locked = await db.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["key"], set_={"key": stmt.excluded.key}
+                ).returning(AdmissionCounter.key, AdmissionCounter.a, AdmissionCounter.b)
             )
-            rows = (
-                (
-                    await db.execute(
-                        select(AdmissionCounter)
-                        .where(AdmissionCounter.key.in_(ids))
-                        .order_by(AdmissionCounter.key)
-                        .with_for_update()
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            state = {r.key: (r.a, r.b) for r in rows if r.a is not None}
+            state = {k: (a, b) for k, a, b in locked.all() if a is not None}
             # The clock is read after the locks are held, so time never runs backwards
             # between two admissions of the same counter.
             now = self._clock()
@@ -316,28 +313,49 @@ class SqlAdmissionStore:
             if lease_ids:
                 # The counter rows locked above serialise every admission to these
                 # concurrency counters, so counting and inserting leases cannot race.
-                await db.execute(
-                    delete(AdmissionLease).where(
-                        AdmissionLease.counter_key.in_(lease_ids),
-                        AdmissionLease.expires_at <= now,
-                    )
-                )
+                live = AdmissionLease.expires_at > now
                 counted = await db.execute(
-                    select(AdmissionLease.counter_key, func.count())
+                    select(
+                        AdmissionLease.counter_key,
+                        func.count().filter(live),
+                        func.count().filter(~live),
+                    )
                     .where(AdmissionLease.counter_key.in_(lease_ids))
                     .group_by(AdmissionLease.counter_key)
                 )
-                inflight = {k: int(n) for k, n in counted.all()}
+                expired = False
+                for k, n_live, n_expired in counted.all():
+                    inflight[k] = int(n_live)
+                    expired = expired or n_expired > 0
+                if expired:  # a replica died or a release failed: rare
+                    await db.execute(
+                        delete(AdmissionLease).where(
+                            AdmissionLease.counter_key.in_(lease_ids),
+                            AdmissionLease.expires_at <= now,
+                        )
+                    )
             refusal, new = evaluate(counters, state, weight, now, inflight)
             if refusal is None:
-                for r in rows:
-                    if r.key in new:
-                        r.a, r.b = new[r.key]
+                if new:  # one executemany
+                    await db.execute(
+                        update(_COUNTER)
+                        .where(_COUNTER.c.key == bindparam("k"))
+                        .values(a=bindparam("na"), b=bindparam("nb")),
+                        [{"k": k, "na": a, "nb": b} for k, (a, b) in new.items()],
+                    )
                 if lease_ids:
                     assert lease_id is not None
-                    db.add_all(
-                        AdmissionLease(counter_key=k, lease_id=lease_id, expires_at=now + lease_ttl)
-                        for k in lease_ids
+                    await db.execute(
+                        insert(AdmissionLease).values(
+                            [
+                                {
+                                    "counter_key": k,
+                                    "lease_id": lease_id,
+                                    "expires_at": now + lease_ttl,
+                                }
+                                for k in lease_ids
+                            ]
+                        )
                     )
             return refusal
 

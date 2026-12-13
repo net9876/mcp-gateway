@@ -17,7 +17,7 @@ from mcpgw.store.models import AdmissionCounter, AdmissionLease, AuditChainHead,
 @pytest.fixture
 async def admission_sql(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     """SQLite by default; CI runs these on PostgreSQL (MCPGW_TEST_DATABASE_URL), where row
-    locks (SELECT ... FOR UPDATE) are what keep two replicas consistent."""
+    locks (taken by the counter upsert) are what keep two replicas consistent."""
     url = os.environ.get("MCPGW_TEST_DATABASE_URL") or (
         f"sqlite+aiosqlite:///{tmp_path / 'admission.db'}"
     )
