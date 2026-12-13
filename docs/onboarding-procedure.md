@@ -345,7 +345,7 @@ Any of SOC, Security, GPT on-call or the Server Owner can suspend a server, a ve
 Decision DEC-03 makes public, third-party MCP servers the first things the gateway governs. They are useful for proving the gateway and they are also the riskiest class of upstream we do not control, so they get these extra rules on top of §7:
 
 1. **Hosting = `third-party-remote`** (or `packaged-run-by-us` for public packages we run). The +1 tier modifier in §4 applies, so a read-only public docs server lands at T3, not T4.
-2. **No bank or personal data in arguments.** Policy for external servers denies arguments that match PII/PAN/secret patterns (SEC-010 R1 subset). In the lab, only synthetic data exists anyway.
+2. **No bank or personal data in arguments.** The gateway refuses arguments that contain secrets or card numbers, and a third-party manifest cannot relax that (SEC-010 R1 subset, ADR 0014); results that contain them are redacted by default. PII patterns are R2. In the lab, only synthetic data exists anyway.
 3. **Pin everything.** Tool definitions are hashed at approval; any drift hides the changed tool until re-approved (LIFE-002). Packaged servers are pinned by image digest or package hash, never a floating tag (ONB-007).
 4. **Egress per host.** Each server's manifest declares the exact hosts it may be reached on; the gateway's outbound client refuses anything else (architecture §10.4).
 5. **Credentials are ours, not the agent's.** Where a public server needs a token (for example a GitHub PAT), it is a dedicated low-privilege credential stored in Key Vault and injected by the gateway, scoped to a test resource. Agent tokens never reach the upstream (IDN-003).

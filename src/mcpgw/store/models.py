@@ -58,6 +58,7 @@ class Server(Base):
     limits: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     credential: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     upstream_headers: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+    dlp: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)  # SEC-010
     # Last intake/refresh probe (REG-009)
     probe_at: Mapped[datetime | None] = mapped_column(default=None)
     probe_protocol_version: Mapped[str | None] = mapped_column(String(20), default=None)

@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
 PDP_UNAVAILABLE = "gateway.pdp_unavailable"
+# The shadow policy could not be evaluated (POL-004); never affects the enforced decision.
+SHADOW_UNAVAILABLE = "gateway.shadow_unavailable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +24,9 @@ class Decision:
     allow: bool
     policy_id: str
     reason: str = ""
+    # POL-004: the shadow policy's decision for the same input, when shadow mode is on.
+    # Audited and counted, never enforced.
+    shadow: Decision | None = None
 
     @classmethod
     def from_doc(cls, doc: Any) -> Decision:
@@ -39,6 +44,10 @@ class Decision:
 
 def deny_unavailable(reason: str) -> Decision:
     return Decision(False, PDP_UNAVAILABLE, reason)
+
+
+def shadow_unavailable(reason: str) -> Decision:
+    return Decision(False, SHADOW_UNAVAILABLE, reason)
 
 
 class PolicyDecisionPoint(Protocol):

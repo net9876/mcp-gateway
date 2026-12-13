@@ -198,7 +198,7 @@ Small PRs, in this order (updated 2026-12-12 after the traffic-control review, C
 | M6c | `AdmissionStore` port (memory, PostgreSQL); all-or-nothing multi-scope admission; hour/day UTC quotas; tool weights; destructive cap; replica guard; fail-closed on store outage; deterministic-clock tests | POL-005, POL-010, POL-011, NFR-SCAL-001, NFR-SCAL-005 |
 | M6d | Concurrency leases (agent, server bulkhead); circuit breaker per upstream; `-32007`; HTTP 429 + `Retry-After` at the endpoint; audit and OTel metrics; two-replica integration tests | POL-012, POL-013, NFR-AVAIL-004/006, OBS-006, acceptance 10 |
 | M6e | Audit hash chain in PostgreSQL + daily export to an immutable blob container | AUD-003, acceptance 7 |
-| M6f | DLP R1 subset (secrets and PAN in arguments/results); OPA shadow mode | SEC-010, POL-004 |
+| M6f | DLP R1 subset (secrets and PAN in arguments/results: block, redact, log; per-server manifest override); OPA shadow mode with `mcpgw policy shadow-report` (ADR 0014) | SEC-010, POL-004 |
 | M6g | Security regression tests per SEC requirement; onboard `minibank-policy-mcp` and `minibank-mcp-l2` via the full procedure | NFR-TEST-003, ONB-008 |
 | M6h | OpenTelemetry SDK with OTLP export (Grafana Cloud in the lab, token in Key Vault); request and stage spans; `traceparent` passed to upstreams; request and stage duration histograms; latency dashboard JSON in the repo (ADR 0013, added 2026-12-12) | OBS-001, OBS-002, OBS-006, PROTO-017 |
 

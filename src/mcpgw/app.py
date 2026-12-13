@@ -32,6 +32,7 @@ from mcpgw.config import Settings
 from mcpgw.credentials.store import SecretCache, secret_store_from
 from mcpgw.dataplane.admission import AdmissionStore, admission_store_from
 from mcpgw.dataplane.breaker import BreakerSettings
+from mcpgw.dataplane.dlp import DlpActions
 from mcpgw.dataplane.egress import TransportFactory
 from mcpgw.dataplane.gateway import (
     SCOPE_KEY,
@@ -254,7 +255,9 @@ def create_app(
         chained = ChainedSink(audit_sink, max_pending=settings.audit_chain_max_pending)
         chain = AuditChainWriter(chained, sessions, batch=settings.audit_chain_batch)
         audit_sink = chained
-    policy = pdp or OpaPdp(settings.opa_url, timeout=settings.opa_timeout_seconds)
+    policy = pdp or OpaPdp(
+        settings.opa_url, timeout=settings.opa_timeout_seconds, shadow=settings.shadow_policy
+    )
     upstreams = UpstreamPool(
         timeout=settings.upstream_timeout_seconds,
         tools_cache_seconds=settings.tools_cache_seconds,
@@ -304,6 +307,7 @@ def create_app(
         audit=audit_sink,
         separator=settings.tool_separator,
         governance_namespace=settings.governance_namespace,
+        dlp_actions=DlpActions(settings.dlp_request_action, settings.dlp_response_action),
         limits=GatewayLimits(
             agent_rate=_rate(settings.rate_limit_per_agent),
             agent_server_rate=_rate(settings.rate_limit_per_agent_server),

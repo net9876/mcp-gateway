@@ -87,6 +87,12 @@ def validate_server(
     assert gov is not None
     problems += _egress_problems(doc, gov)
     problems += _header_problems(gov)
+    dlp_request = (gov.get("dlp") or {}).get("request")
+    if gov["hosting"] == "third-party-remote" and dlp_request in ("log", "off"):
+        problems.append(
+            f"dlp.request '{dlp_request}' is not allowed for third-party-remote servers: "
+            "arguments with secrets or card numbers must not leave (SEC-010)"
+        )
     if (
         require_pins
         and gov["hosting"] == "third-party-remote"

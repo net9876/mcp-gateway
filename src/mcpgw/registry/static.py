@@ -58,6 +58,7 @@ class UpstreamServer:
     limits: dict[str, Any] | None = None  # POL-005/006 overrides, see dataplane/limits.py
     credential: dict[str, str] | None = None  # IDN-003: mode, secret name, header
     headers: dict[str, str] | None = None  # static upstream_headers
+    dlp: dict[str, str] | None = None  # SEC-010 actions: {"request": ..., "response": ...}
     # PROTO-005: "sse" = legacy HTTP+SSE (2024-11-05), deprecated, used only when the
     # server has no streamable-http remote.
     transport: str = "streamable-http"
@@ -156,6 +157,7 @@ def load_server(
         limits=dict(gov["limits"]) if "limits" in gov else None,
         credential=dict(gov["credential"]) if "credential" in gov else None,
         headers=dict(gov["upstream_headers"]) if "upstream_headers" in gov else None,
+        dlp=dict(gov["dlp"]) if "dlp" in gov else None,
     )
 
 

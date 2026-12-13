@@ -72,6 +72,7 @@ def _server_row(s: UpstreamServer, doc: Mapping[str, Any], source: str) -> dict[
         "limits": s.limits,
         "credential": s.credential,
         "upstream_headers": s.headers,
+        "dlp": s.dlp,
         "source": source,
     }
 
@@ -97,6 +98,7 @@ def _server_state(row: m.Server) -> dict[str, Any]:
         "limits": row.limits,
         "credential": row.credential,
         "upstream_headers": row.upstream_headers,
+        "dlp": row.dlp,
         "endpoints": [[e.transport, e.url] for e in row.endpoints],
     }
 
