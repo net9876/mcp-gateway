@@ -82,7 +82,7 @@ mcp-gateway/
       cli.py                # `mcpgw` CLI (typer): validate/apply manifest, approve, suspend, list
     audit/
       events.py             # event schema (AUD-001 subset), redaction
-      sinks.py              # stdout JSON, OpenTelemetry/App Insights; hash chain (M6)
+      sinks.py              # stdout JSON; hash chain (M6e); OTLP traces and metrics (M6h)
     ports/                  # SecretStore, StateStore, AuditSink interfaces
     adapters/azure/         # Key Vault, Blob WORM export
   policies/
@@ -200,6 +200,7 @@ Small PRs, in this order (updated 2026-12-12 after the traffic-control review, C
 | M6e | Audit hash chain in PostgreSQL + daily export to an immutable blob container | AUD-003, acceptance 7 |
 | M6f | DLP R1 subset (secrets and PAN in arguments/results); OPA shadow mode | SEC-010, POL-004 |
 | M6g | Security regression tests per SEC requirement; onboard `minibank-policy-mcp` and `minibank-mcp-l2` via the full procedure | NFR-TEST-003, ONB-008 |
+| M6h | OpenTelemetry SDK with OTLP export (Grafana Cloud in the lab, token in Key Vault); request and stage spans; `traceparent` passed to upstreams; request and stage duration histograms; latency dashboard JSON in the repo (ADR 0013, added 2026-12-12) | OBS-001, OBS-002, OBS-006, PROTO-017 |
 
 Redis is not part of M6: the lab keeps PostgreSQL (owner decision 2026-12-12). The Redis `AdmissionStore` and the 2,000 req/s load test move to R2 together with adaptive throttling (NFR-AVAIL-007).
 
