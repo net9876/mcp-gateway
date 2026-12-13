@@ -16,7 +16,7 @@ The protocol column is what the gateway's upstream connection negotiated, checke
 | everything-stdio | stdio, behind `mcpgw stdio-host` | 2026-07-28 | server-everything 2.4.1 `stdio` |
 | py-modern | Streamable HTTP | 2026-07-28 (also serves the handshake model) | Python SDK 2.3 `MCPServer` |
 
-server-everything is installed from `docker/stdio-servers/everything/package-lock.json`, the same lockfile the stdio host image uses.
+server-everything is installed from `docker/stdio-servers/everything/package-lock.json`, the same lockfile the stdio host image and the lab fixture image (`docker/everything.Dockerfile`) use.
 
 ## Client revision × upstream: list tools, call `echo`
 

@@ -26,6 +26,7 @@ if (-not $acr) { throw 'gateway container registry not found' }
 az acr build -r $acr -t "mcpgw:$ImageTag" -f docker/Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-opa:$ImageTag" -f docker/opa.Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-stdio-everything:$ImageTag" -f docker/stdio-host.Dockerfile $Root --no-logs -o none
+az acr build -r $acr -t "mcpgw-everything:$ImageTag" -f docker/everything.Dockerfile $Root --no-logs -o none
 
 Write-Host '== 2/4 infrastructure'
 terraform "-chdir=$TfDir" apply '-input=false' @approve "-var=image_tag=$ImageTag"
@@ -52,6 +53,7 @@ az containerapp update -g $lab.resource_group -n $lab.dataplane_app --container-
 az containerapp update -g $lab.resource_group -n $lab.dataplane_app --container-name opa --image "$server/mcpgw-opa:$ImageTag" -o none
 az containerapp update -g $lab.resource_group -n $lab.controlplane_app --container-name gateway --image "$server/mcpgw:$ImageTag" -o none
 az containerapp update -g $lab.resource_group -n everything-stdio --container-name stdio-host --image "$server/mcpgw-stdio-everything:$ImageTag" -o none
+az containerapp update -g $lab.resource_group -n everything --container-name everything --image "$server/mcpgw-everything:$ImageTag" -o none
 az containerapp job update -g $lab.resource_group -n $lab.audit_export_job --container-name export --image "$server/mcpgw:$ImageTag" -o none
 Wait-GatewayHealthy $url
 Write-Host "gateway: $url"

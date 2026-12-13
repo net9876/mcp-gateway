@@ -83,7 +83,6 @@ module "platform" {
   gateway_client_id       = module.entra.gateway_client_id
   agent_client_ids        = module.entra.agent_client_ids
   image_tag               = var.image_tag
-  everything_image        = "docker.io/library/node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498"
   deployer_object_id      = data.azuread_client_config.current.object_id
   deployer_principal_name = data.azuread_user.deployer.user_principal_name
 }

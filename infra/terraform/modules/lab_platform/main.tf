@@ -386,7 +386,10 @@ resource "azurerm_container_app" "controlplane" {
 }
 
 # Official MCP test server (registry/servers/everything.yaml: http://everything/mcp). The
-# app name is the host name other apps in the environment use.
+# app name is the host name other apps in the environment use. The image has the server
+# installed from the pinned lockfile (docker/everything.Dockerfile), so a cold start pulls
+# one image and downloads nothing from npm. It pulls with the fixture identity (stdio host
+# section below), which can only pull images.
 resource "azurerm_container_app" "everything" {
   name                         = "everything"
   resource_group_name          = local.rg_name
@@ -395,9 +398,19 @@ resource "azurerm_container_app" "everything" {
   workload_profile_name        = "Consumption"
   tags                         = local.tags
 
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.stdio.id]
+  }
+
+  registry {
+    server   = local.acr_server
+    identity = azurerm_user_assigned_identity.stdio.id
+  }
+
   ingress {
     external_enabled = false
-    target_port      = 80
+    target_port      = 3001
     transport        = "auto"
     traffic_weight {
       latest_revision = true
@@ -409,23 +422,21 @@ resource "azurerm_container_app" "everything" {
     min_replicas = 0
     max_replicas = 1
     container {
-      name    = "everything"
-      image   = var.everything_image
-      cpu     = 0.5
-      memory  = "1Gi"
-      command = ["npx", "-y", "@modelcontextprotocol/server-everything@2.4.1", "streamableHttp"]
-      env {
-        name  = "PORT"
-        value = "80"
-      }
-      # server-everything listens on loopback unless told otherwise; ingress needs all
-      # interfaces. The app is internal-only, so this exposes nothing outside the environment.
-      env {
-        name  = "HOST"
-        value = "0.0.0.0"
-      }
+      name   = "everything"
+      image  = "${local.acr_server}/mcpgw-everything:${var.image_tag}"
+      cpu    = 0.5
+      memory = "1Gi"
+      # The image listens on 0.0.0.0:3001 (server-everything defaults to loopback; ingress
+      # needs all interfaces). The app is internal-only, so this exposes nothing outside
+      # the environment.
     }
   }
+
+  lifecycle {
+    ignore_changes = [template[0].container[0].image] # rolled out like the apps
+  }
+
+  depends_on = [azurerm_role_assignment.stdio_acr_pull]
 }
 
 # --- Audit export (AUD-003, ADR 0012) ---------------------------------------------------
@@ -587,7 +598,7 @@ data "azurerm_client_config" "current" {}
 # --- stdio host (PROTO-006, SEC-008) --------------------------------------------------------
 # server-everything over stdio behind the stdio host (registry/servers/everything-stdio.yaml:
 # http://everything-stdio/mcp). Its own identity can only pull images: the stdio server never
-# holds the gateway's database, Key Vault or Entra rights.
+# holds the gateway's database, Key Vault or Entra rights. The `everything` fixture uses it too.
 resource "azurerm_user_assigned_identity" "stdio" {
   name                = "id-mcpgw-stdio-${var.name_suffix}"
   location            = var.location
