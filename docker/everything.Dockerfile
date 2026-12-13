@@ -16,7 +16,11 @@ COPY docker/stdio-servers/everything/package.json docker/stdio-servers/everythin
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
 FROM ${NODE_IMAGE}
-RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
+# The server needs only node at run time. The npm and corepack CLIs bundled in the base image
+# are removed: they are unused here and carry their own dependency CVEs (trivy).
+RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 COPY --from=server /opt/server /opt/server
 ENV NODE_ENV=production HOME=/tmp PORT=3001 HOST=0.0.0.0
 # Non-root; nothing in the image is writable by the server user.
