@@ -14,7 +14,12 @@ from typing import Any
 import pytest
 import yaml
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from mcpgw.cli import main
 from mcpgw.registry.static import load_registry
@@ -240,4 +245,47 @@ async def test_entra_database_password() -> None:
     with pytest.raises(ValueError, match="postgresql"):
         make_engine("sqlite+aiosqlite:///x.db", entra_auth=True)
     engine = make_engine("postgresql+asyncpg://id-mcpgw@db.example:5432/mcpgw", entra_auth=True)
+    await engine.dispose()
+
+
+@pytest.mark.req("NFR-PERF-001")
+async def test_only_idle_connections_are_pinged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No ping round trip on a connection used moments ago; a connection idle past the
+    threshold is pinged, and one that fails its ping is replaced before use."""
+    from sqlalchemy import text as sql_text
+
+    from mcpgw.store import db as dbmod
+
+    now = [0.0]
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'ping.db'}")
+    dbmod.ping_when_idle(engine, 30.0, clock=lambda: now[0])
+    pings: list[bool] = []
+    fail_next = [False]
+
+    def do_ping(_conn: Any) -> bool:
+        pings.append(True)
+        if fail_next[0]:
+            fail_next[0] = False
+            raise OSError("connection reset")
+        return True
+
+    monkeypatch.setattr(engine.dialect, "do_ping", do_ping)
+
+    async def use() -> int:
+        async with engine.connect() as conn:
+            return (await conn.execute(sql_text("SELECT 1"))).scalar_one()
+
+    assert await use() == 1  # new connection: no ping
+    now[0] += 5
+    assert await use() == 1  # idle 5 s: no ping
+    assert pings == []
+    now[0] += 31
+    assert await use() == 1  # idle 31 s: pinged
+    assert len(pings) == 1
+    now[0] += 31
+    fail_next[0] = True
+    assert await use() == 1  # the ping fails: the pool reconnects and the query still runs
+    assert len(pings) == 2
     await engine.dispose()

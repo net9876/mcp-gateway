@@ -27,7 +27,7 @@ M3 (ADR 0006) added token buckets per agent, per agent and server, and per tool,
 
 ## Consequences
 
-- Each `tools/call` adds one PostgreSQL transaction for admission (rows locked in key order; leases counted under those locks) and one for releasing its lease. Latency is to be measured in the lab and reported against NFR-PERF-001. If it is too slow, the trigger for Redis in architecture §10.4 applies.
+- Each `tools/call` adds one PostgreSQL transaction for admission (rows locked in key order; leases counted under those locks) and one for releasing its lease. Latency is to be measured in the lab and reported against NFR-PERF-001. If it is too slow, the trigger for Redis in architecture §10.4 applies. First lab numbers (M6h traces, 2026-12): admission ~49 ms of a ~74 ms gateway p95. The admission transaction now locks and creates its counters with one upsert, counts leases in one query and deletes expired leases only when it finds some, and pooled connections are pinged only after 30 s idle: per `tools/call`, 15 database round trips in the admission stage become 10, and 4 for the release become 3.
 - Gateway-wide limits are approximate (per-replica share). Per-agent caps are exact.
 - A crashed replica's leases block slots until their TTL expires; the upstream may still be running.
 - Per-task budgets, tenant/user/client scopes, adaptive throttling and multi-region consistency are R2/R3.

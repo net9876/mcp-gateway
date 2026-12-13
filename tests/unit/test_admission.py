@@ -14,6 +14,7 @@ from typing import Any
 import anyio
 import pytest
 from mcp.shared.exceptions import MCPError
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from mcpgw.dataplane.admission import (
@@ -351,3 +352,60 @@ async def test_two_replicas_share_concurrency(
         for i in range(12):
             tg.start_soon(attempt, i)
     assert len(admitted) == 3
+
+
+def _statements(sessions: async_sessionmaker[AsyncSession]) -> list[str]:
+    """Collect every SQL statement the store sends (one per round trip, BEGIN/COMMIT aside)."""
+    seen: list[str] = []
+    engine = sessions.kw["bind"]
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _record(_c: Any, _cur: Any, statement: str, *_: Any) -> None:  # pyright: ignore[reportUnusedFunction]
+        seen.append(statement.split(None, 1)[0].upper())
+
+    return seen
+
+
+@pytest.mark.req("NFR-PERF-001")
+async def test_sql_admission_round_trips(admission_sql: async_sessionmaker[AsyncSession]) -> None:
+    """The tools/call shape (a rate and two concurrency limits) costs an upsert that locks,
+    one lease count, one counter update and one lease insert; a rate-only scope (the
+    per-request agent bucket) costs two. Was 6 and 3 before (insert, select for update,
+    delete, count, update, insert)."""
+    clock = Clock()
+    store = SqlAdmissionStore(admission_sql, clock=clock)
+    seen = _statements(admission_sql)
+    call = [
+        Scope("agent+server", ("agent", "a1", "server", "s"), (Rate(120, 60),)),
+        Scope("server", ("server", "s"), concurrency=64),
+        Scope("agent", ("agent", "a1", "calls"), concurrency=16),
+    ]
+    for i in range(3):  # first call creates the rows; later ones find them
+        seen.clear()
+        assert await store.admit(call, lease_id=f"l{i}", lease_ttl=60) is None
+        assert seen == ["INSERT", "SELECT", "UPDATE", "INSERT"]
+    seen.clear()
+    assert await store.admit([Scope("agent", ("agent", "a1"), (Rate(300, 60),))]) is None
+    assert seen == ["INSERT", "UPDATE"]
+    seen.clear()
+    await store.release("l0")
+    assert seen == ["DELETE"]
+
+
+@pytest.mark.req("POL-012")
+async def test_expired_leases_are_deleted_only_when_found(
+    admission_sql: async_sessionmaker[AsyncSession],
+) -> None:
+    clock = Clock()
+    store = SqlAdmissionStore(admission_sql, clock=clock)
+    seen = _statements(admission_sql)
+    scope = [Scope("server", ("server", "s"), concurrency=2)]
+    assert await store.admit(scope, lease_id="crashed", lease_ttl=60) is None
+    clock.now += 61
+    seen.clear()
+    assert await store.admit(scope, lease_id="a", lease_ttl=60) is None
+    assert seen == ["INSERT", "SELECT", "DELETE", "INSERT"]  # no counter update: no rate
+    seen.clear()
+    assert await store.admit(scope, lease_id="b", lease_ttl=60) is None  # 2 live, limit 2
+    assert seen == ["INSERT", "SELECT", "INSERT"]
+    assert await store.admit(scope, lease_id="c", lease_ttl=60) is not None
