@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mcpgw import telemetry
 from mcpgw.admin.api import AdminDeps, admin_routes
 from mcpgw.audit.chain import AuditChainWriter, ChainedSink
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
@@ -42,6 +43,7 @@ from mcpgw.dataplane.gateway import (
 from mcpgw.dataplane.ingress import IngressLimitMiddleware
 from mcpgw.dataplane.limits import GatewayLimits, Rate
 from mcpgw.dataplane.metrics import TrafficMetrics
+from mcpgw.dataplane.tracing import TraceContextMiddleware
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, JwksFetcher
 from mcpgw.policy.opa import OpaPdp
@@ -224,6 +226,8 @@ def create_app(
     admission_store: AdmissionStore | None = None,
 ) -> Starlette:
     settings = settings or Settings()
+    # OBS-001 (ADR 0013): before any meter or tracer is used; off without an OTLP endpoint.
+    telemetry_shutdown = telemetry.configure()
     if not settings.tenant_id and not settings.issuer:
         raise RuntimeError("MCPGW_TENANT_ID (or MCPGW_ISSUER) must be set")
     if not settings.audience:
@@ -418,6 +422,8 @@ def create_app(
         await admission.aclose()
         if engine is not None:
             await engine.dispose()
+        if telemetry_shutdown is not None:  # flush the last spans and metrics
+            await anyio.to_thread.run_sync(telemetry_shutdown)
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.deps = deps  # tests and diagnostics
@@ -434,6 +440,8 @@ def create_app(
             is_mcp_path=_is_mcp_path,
         )
     app.add_middleware(ServerScopeMiddleware)
+    # PROTO-017: a trace context sent only as HTTP headers parents the SDK's request span.
+    app.add_middleware(TraceContextMiddleware)
     return app
 
 

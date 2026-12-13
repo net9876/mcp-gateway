@@ -27,6 +27,7 @@ import anyio
 import httpx2
 
 from mcpgw.dataplane.netpolicy import check_host, check_ip, parse_ip
+from mcpgw.dataplane.tracing import inject_headers
 
 TransportFactory = Callable[[], httpx2.AsyncBaseTransport]
 Resolver = Callable[[str, int], Awaitable[list[str]]]
@@ -121,7 +122,8 @@ def make_upstream_client(
         trust_env=False,
         auth=auth,
         headers=headers,
-        event_hooks={"response": [_observe_response]},
+        # PROTO-017: the gateway's own trace context, never the agent's other headers.
+        event_hooks={"request": [inject_headers], "response": [_observe_response]},
     )
 
 

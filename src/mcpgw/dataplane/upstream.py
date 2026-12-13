@@ -127,6 +127,8 @@ class UpstreamPool:
     async def call_tool(
         self, server: UpstreamServer, tool: str, arguments: dict[str, Any] | None
     ) -> types.CallToolResult:
+        # PROTO-017: the SDK puts the trace context in _meta; the egress client's request
+        # hook puts it in the HTTP headers.
         try:
             async with self.session(server) as client:
                 return await client.call_tool(tool, arguments)

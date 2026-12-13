@@ -1,7 +1,8 @@
-"""Traffic-control metrics (OBS-006, OBS-001).
+"""Request and traffic-control metrics (OBS-001, OBS-002, OBS-006).
 
-Instruments come from the OpenTelemetry API; without a configured SDK they are no-ops,
-and the exporter (Azure Monitor) is wired with OBS-001. Labels stay low-cardinality:
+Instruments come from the OpenTelemetry API; without a configured SDK they are no-ops.
+``mcpgw.telemetry`` installs the SDK with an OTLP exporter when an endpoint is set
+(ADR 0013). Labels stay low-cardinality:
 server, scope type, reason and outcome. Agent and user detail goes to the audit log only.
 
 :class:`TrafficMetrics` also keeps in-process totals, which the tests read.
@@ -10,7 +11,7 @@ server, scope type, reason and outcome. Agent and user detail goes to the audit 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from opentelemetry import metrics
@@ -48,6 +49,14 @@ class TrafficMetrics:
         self._transitions = meter.create_counter(
             "mcpgw.breaker.transitions", description="Circuit breaker state changes"
         )
+        self._request_duration = meter.create_histogram(
+            "mcpgw.request.duration", unit="s", description="MCP request time at the gateway"
+        )
+        self._stage_duration = meter.create_histogram(
+            "mcpgw.request.stage.duration",
+            unit="s",
+            description="Time per stage of a tools/call; 'gateway' is the gateway's own share",
+        )
         meter.create_observable_gauge(
             "mcpgw.breaker.state",
             callbacks=[self._observe_breakers],
@@ -73,6 +82,27 @@ class TrafficMetrics:
         if not ok:
             self._store_errors.add(1, {"operation": operation})
             self._count("store_errors", _labels(operation=operation))
+
+    def request(
+        self,
+        method: str,
+        seconds: float,
+        *,
+        server: str | None,
+        tool: str | None,
+        outcome: str,
+        error: str | None,
+        stages_ms: Mapping[str, float] | None = None,
+    ) -> None:
+        """OBS-002: one MCP request. Labels are bounded: ``server`` and ``tool`` are
+        registered names or placeholders, never raw client input."""
+        labels = _labels(method=method, server=server, tool=tool, outcome=outcome, error=error)
+        self._request_duration.record(seconds, dict(labels))
+        self._count("requests", labels)
+        for stage, ms in (stages_ms or {}).items():
+            stage_labels = _labels(method=method, server=server, stage=stage)
+            self._stage_duration.record(ms / 1000, dict(stage_labels))
+            self._count("stages", stage_labels)
 
     def transition(self, server: str, new: State) -> None:
         labels = _labels(server=server, to=new)
