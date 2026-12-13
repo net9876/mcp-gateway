@@ -513,19 +513,33 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             if scoped is not None
             else list(reg.servers.values())
         )
-        candidates: list[tuple[UpstreamServer, types.Tool]] = []
-        upstream_errors: dict[str, str] = {}
+        listed: list[UpstreamServer] = []
         for server in servers:
             if server.state == "retired" or reg.suspended("server", server.alias):
                 continue
             if scoped is None and sep in server.alias:
                 report_collision(deps, server.alias, server.alias, "alias contains the separator")
                 continue
+            listed.append(server)
+        # NFR-PERF-001: all upstreams at once, so a cold listing costs the slowest upstream
+        # (e.g. one scaling from zero), not the sum of them. Results keep registry order.
+        results: list[list[types.Tool] | Exception] = [[] for _ in listed]
+
+        async def fetch(i: int, server: UpstreamServer) -> None:
             try:
-                tools = await deps.upstreams.list_tools(server)
+                results[i] = await deps.upstreams.list_tools(server)
             except Exception as exc:  # one broken upstream must not hide the others
-                log.warning("upstream %s tools/list failed: %s", server.alias, type(exc).__name__)
-                upstream_errors[server.alias] = type(exc).__name__
+                results[i] = exc
+
+        async with anyio.create_task_group() as tg:
+            for i, server in enumerate(listed):
+                tg.start_soon(fetch, i, server)
+        candidates: list[tuple[UpstreamServer, types.Tool]] = []
+        upstream_errors: dict[str, str] = {}
+        for server, tools in zip(listed, results, strict=True):
+            if isinstance(tools, Exception):
+                log.warning("upstream %s tools/list failed: %s", server.alias, type(tools).__name__)
+                upstream_errors[server.alias] = type(tools).__name__
                 continue
             candidates.extend(
                 (server, t)
