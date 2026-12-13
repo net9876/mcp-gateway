@@ -110,3 +110,43 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+  everything:
+    # NFR-PERF-001: server-everything fixture with the package baked in (no npx at start).
+    needs: changes
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ${{ needs.changes.outputs.image }}
+    steps:
+      - if: env.IMAGE == 'true'
+        uses: actions/checkout@v7
+      - if: env.IMAGE == 'true'
+        uses: docker/setup-buildx-action@v4
+      - if: env.IMAGE == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/everything.Dockerfile
+          push: false
+          load: true
+          tags: mcpgw-everything:ci
+      - name: smoke (read-only root, no capabilities, initialize)
+        if: env.IMAGE == 'true'
+        run: |
+          docker run -d --name ev -p 3001:3001 --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges mcpgw-everything:ci
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
+          for i in $(seq 1 30); do
+            out="$(curl -fsS localhost:3001/mcp -H 'Content-Type: application/json' \
+              -H 'Accept: application/json, text/event-stream' -d "$init" 2>/dev/null)" && break
+            sleep 1
+          done
+          echo "$out" | grep -q '"protocolVersion":"2025-11-25"' || { docker logs ev; exit 1; }
+      - name: trivy (HIGH/CRITICAL)
+        if: env.IMAGE == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mcpgw-everything:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

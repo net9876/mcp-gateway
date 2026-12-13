@@ -37,12 +37,12 @@ services:
     volumes:
       - ../policies:/policies:ro
   everything:
-    # Official MCP test server. Pin by digest before relying on it in CI (brief §6).
-    image: node:22-alpine
-    command: ["npx", "-y", "@modelcontextprotocol/server-everything@2.4.1", "streamableHttp"]
+    # Official MCP test server, installed from the pinned lockfile (no npx at start).
+    build:
+      context: ..
+      dockerfile: docker/everything.Dockerfile
     environment:
-      PORT: "80"
-      HOST: "0.0.0.0"   # it listens on loopback by default
+      PORT: "80"        # registry/servers/everything.yaml: http://everything/mcp
   everything-stdio:
     # PROTO-006 / SEC-008: the same test server over stdio, behind the stdio host.
     build:

@@ -43,12 +43,7 @@ variable "agent_client_ids" {
 }
 
 variable "image_tag" {
-  description = "Tag of mcpgw and mcpgw-opa in the gateway ACR, used when the apps are created. Later rollouts (deploy-lab workflow) change images outside Terraform."
-  type        = string
-}
-
-variable "everything_image" {
-  description = "Image for the server-everything fixture (pin by digest)."
+  description = "Tag of the images in the gateway ACR (mcpgw, mcpgw-opa and the fixtures), used when the apps are created. Later rollouts (deploy-lab workflow) change images outside Terraform."
   type        = string
 }
 
