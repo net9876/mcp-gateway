@@ -45,14 +45,13 @@ lookup (NFR-PERF-001). `server` and `tool` are registered names or placeholders
    **instance ID**. Create an access policy token with the `metrics:write` and
    `traces:write` scopes only.
 2. **Header value.** Build `Authorization=Basic%20<base64 of "<instance ID>:<token>">`.
-   Make sure the base64 value has no trailing newline. In PowerShell, without putting the
-   token in history:
+   Make sure the base64 value has no trailing newline. In PowerShell, paste this as
+   **one line** and type the two values at the prompts. If you paste several lines,
+   PowerShell feeds them to the prompts, and the header ends up empty. It prints only the
+   two lengths: both must be above zero, and the token usually starts with `glc_`.
 
    ```powershell
-   $id = Read-Host 'OTLP instance ID'
-   $token = Read-Host 'Access policy token' -MaskInput
-   $value = 'Authorization=Basic%20' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${id}:${token}"))
-   Set-Clipboard $value; Remove-Variable token, value
+   $id = Read-Host 'OTLP instance ID'; $t = Read-Host 'Access policy token' -MaskInput; Set-Clipboard ('Authorization=Basic%20' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${id}:${t}"))); "ID length $($id.Length), token length $($t.Length)"; Remove-Variable t
    ```
 
 3. **Key Vault.** In the Azure portal, open the lab Key Vault (`kv-mcpgw-<suffix>`) →
