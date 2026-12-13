@@ -13,7 +13,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,7 +27,7 @@ from mcp_types.jsonrpc import MISSING_REQUIRED_CLIENT_CAPABILITY
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
-from mcpgw.dataplane import pins
+from mcpgw.dataplane import pins, tracing
 from mcpgw.dataplane.admission import (
     AdmissionStore,
     AdmissionUnavailable,
@@ -83,22 +83,30 @@ class GatewayDeps:
     )
 
 
-# Per-call time breakdown (NFR-PERF-001): stages add milliseconds here while a tools/call
-# runs, and the audit event carries the result in detail["timing_ms"].
+# Per-request record (NFR-PERF-001, OBS-002): stages add milliseconds here while a request
+# runs, the audit event of a tools/call carries them in detail["timing_ms"], and the
+# request metric and span take the outcome and the (bounded) server/tool labels.
 @dataclass
 class _Timing:
     started: float
     stages: dict[str, float] = field(default_factory=dict[str, float])
+    server: str | None = None
+    tool: str | None = None
+    outcome: str | None = None
+    error: str | None = None
+
+    def breakdown(self, total_ms: float) -> dict[str, float]:
+        """Stages plus ``gateway``: what the gateway itself added (total minus the time
+        spent waiting on the upstream)."""
+        upstream = self.stages.get("upstream", 0.0) + self.stages.get("tool_lookup", 0.0)
+        return {**self.stages, "gateway": round(max(total_ms - upstream, 0.0), 2)}
 
     def stamp(self, event: AuditEvent) -> None:
-        """Set the total latency and the breakdown; ``gateway`` is what the gateway itself
-        added (total minus the time spent waiting on the upstream)."""
+        """Set the total latency and the breakdown on the audit event."""
         event.latency_ms = round((time.perf_counter() - self.started) * 1000, 1)
-        upstream = self.stages.get("upstream", 0.0) + self.stages.get("tool_lookup", 0.0)
         event.detail["timing_ms"] = {
-            **self.stages,
+            **self.breakdown(event.latency_ms),
             "total": event.latency_ms,
-            "gateway": round(max(event.latency_ms - upstream, 0.0), 2),
         }
 
 
@@ -107,11 +115,29 @@ _TIMING: contextvars.ContextVar[_Timing | None] = contextvars.ContextVar(
 )
 
 
-def _add_time(stage: str, since: float) -> None:
+def _add_time(stage: str, since: float, *, span: bool = True) -> None:
     timing = _TIMING.get()
     if timing is not None:
         ms = (time.perf_counter() - since) * 1000
         timing.stages[stage] = round(timing.stages.get(stage, 0.0) + ms, 2)
+    if span:
+        tracing.stage_span(stage, since)
+
+
+def _mark(decision: str, error: str | None = None) -> None:
+    """The request's outcome for its metric and span (the audit event has its own)."""
+    timing = _TIMING.get()
+    if timing is not None:
+        timing.outcome, timing.error = decision, error
+
+
+def _label(*, server: str | None = None, tool: str | None = None) -> None:
+    timing = _TIMING.get()
+    if timing is not None:
+        if server is not None:
+            timing.server = server
+        if tool is not None:
+            timing.tool = tool
 
 
 SUSPENDED = "mcpgw.suspended"
@@ -207,16 +233,9 @@ def _request_id(ctx: ServerRequestContext[Any]) -> str:
 
 
 def _trace_id(ctx: ServerRequestContext[Any]) -> str | None:
-    req = ctx.request
-    headers = getattr(req, "headers", None)
-    if headers is None:
-        return None
-    tp = headers.get("traceparent")
-    if isinstance(tp, str):
-        parts = tp.split("-")
-        if len(parts) == 4 and len(parts[1]) == 32:
-            return parts[1]
-    return None
+    """The request span's trace id: the caller's when it sent a valid trace context
+    (``_meta`` or ``traceparent`` header), else a new one when tracing is on, else None."""
+    return tracing.current_trace_id()
 
 
 def _policy_input(
@@ -275,6 +294,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
     async def require_principal(method: str, ctx: ServerRequestContext[Any]) -> Principal:
         principal = principal_from(get_access_token(), deps.registry())
         if principal is None:
+            _mark("deny", "unauthenticated")
             deps.audit.emit(
                 AuditEvent(
                     method=method,
@@ -286,6 +306,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             )
             raise MCPError(ERR_UNAUTHENTICATED, "Unauthenticated")
         if deps.registry().suspended("agent", principal.agent.name):
+            _mark("deny", "forbidden")
             deps.audit.emit(
                 AuditEvent(
                     method=method,
@@ -398,6 +419,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         event.policy_id = policy_id
         event.error_code = error_code
         event.detail.update(detail)
+        _mark(decision, error_code)
         timing = _TIMING.get()
         if timing is not None and event.method == "tools/call":
             timing.stamp(event)
@@ -481,10 +503,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
         started = time.perf_counter()
-        principal = await require_principal("tools/list", ctx)
-        rid = _request_id(ctx)
         reg = deps.registry()
         scoped = endpoint_scope(ctx)
+        _label(server=scoped if scoped is None or scoped in reg.servers else "(unknown)")
+        principal = await require_principal("tools/list", ctx)
+        rid = _request_id(ctx)
         servers = (
             ([reg.servers[scoped]] if scoped in reg.servers else [])
             if scoped is not None
@@ -539,6 +562,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         # A 2026 upstream may describe output with any JSON Schema; 2025-era clients only
         # accept an object schema, and one such tool would fail the whole list for them.
         visible, dropped = _for_client_era(_protocol_version(ctx), visible)
+        _mark("allow")
         deps.audit.emit(
             AuditEvent(
                 method="tools/list",
@@ -563,11 +587,8 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
     async def on_call_tool(
         ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        started = time.perf_counter()
-        timing = _Timing(started)
-        _TIMING.set(timing)  # this handler's own context: nothing to reset
-        principal = await require_principal("tools/call", ctx)
-        rid = _request_id(ctx)
+        timing = _TIMING.get() or _Timing(time.perf_counter())
+        _TIMING.set(timing)  # set by the instrumented wrapper; this is a fallback
         reg = deps.registry()
         exposed = params.name
         scoped = endpoint_scope(ctx)
@@ -575,6 +596,21 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             alias, upstream_tool = scoped, exposed
         else:
             alias, _, upstream_tool = exposed.partition(sep)
+        # Metric labels never take raw client input: unknown names get placeholders.
+        known = reg.servers.get(alias)
+        pinned = known.pinned_tools if known is not None else None
+        _label(
+            server=alias if known is not None else "(unknown)",
+            tool=(
+                "(unknown)"
+                if known is None
+                else upstream_tool
+                if pinned is not None and upstream_tool in pinned
+                else "(unverified)"
+            ),
+        )
+        principal = await require_principal("tools/call", ctx)
+        rid = _request_id(ctx)
         event = AuditEvent(
             method="tools/call",
             decision="deny",
@@ -591,6 +627,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             event.decision = decision
             for k, v in kw.items():
                 setattr(event, k, v)
+            _mark(decision, event.error_code)
             timing.stamp(event)
             deps.audit.emit(event)
 
@@ -661,6 +698,8 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             report_collision(deps, alias, exposed, "duplicate tool name")
             refuse(ERR_FORBIDDEN, COLLISION, "the upstream lists this tool name more than once")
         tool_def = matches[0] if matches else None
+        if tool_def is not None:
+            _label(tool=upstream_tool)  # the upstream lists it: a bounded name
 
         # LIFE-002: a pinned server serves only tools whose live definition matches the pin.
         if pins.enforced(server):
@@ -772,13 +811,17 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             http = HttpOutcome()
             t0 = time.perf_counter()
             try:
-                with anyio.fail_after(tool_limits.timeout_seconds), observe_http(http):
+                with (
+                    anyio.fail_after(tool_limits.timeout_seconds),
+                    observe_http(http),
+                    tracing.upstream_span(alias, upstream_tool),
+                ):
                     try:
                         result = await deps.upstreams.call_tool(
                             server, upstream_tool, params.arguments
                         )
                     finally:
-                        _add_time("upstream", t0)
+                        _add_time("upstream", t0, span=False)
             except TimeoutError:
                 breaker.failure(permit, reason="timeout")
                 finish(
@@ -879,9 +922,48 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             "Governed gateway. On /mcp tool names are '<server><sep><tool>'; "
             "on /servers/<server>/mcp they are the server's own names."
         ),
-        on_list_tools=on_list_tools,
-        on_call_tool=on_call_tool,
+        on_list_tools=instrumented(deps, "tools/list", on_list_tools),
+        on_call_tool=instrumented(deps, "tools/call", on_call_tool),
     )
+
+
+def instrumented[P, R](
+    deps: GatewayDeps,
+    method: str,
+    handler: Callable[[ServerRequestContext[Any], P], Awaitable[R]],
+) -> Callable[[ServerRequestContext[Any], P], Awaitable[R]]:
+    """OBS-001/002: record the request metric and add the outcome to the request span
+    (opened by the SDK, with the caller's trace context as parent)."""
+
+    async def run(ctx: ServerRequestContext[Any], params: P) -> R:
+        timing = _Timing(time.perf_counter())
+        _TIMING.set(timing)  # each request runs in its own context: nothing to reset
+        try:
+            return await handler(ctx, params)
+        except MCPError:
+            if timing.outcome is None:
+                _mark("error", "unhandled")
+            raise
+        except Exception:
+            _mark("error", "internal")
+            raise
+        finally:
+            total_ms = (time.perf_counter() - timing.started) * 1000
+            outcome = timing.outcome or "error"
+            deps.metrics.request(
+                method,
+                total_ms / 1000,
+                server=timing.server,
+                tool=timing.tool,
+                outcome=outcome,
+                error=timing.error,
+                stages_ms=timing.breakdown(total_ms) if method == "tools/call" else None,
+            )
+            tracing.annotate(
+                server=timing.server, tool=timing.tool, outcome=outcome, error=timing.error
+            )
+
+    return run
 
 
 def _rates(*rates: Rate | None) -> tuple[Rate, ...]:

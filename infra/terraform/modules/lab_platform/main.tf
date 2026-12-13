@@ -46,6 +46,15 @@ locals {
     MCPGW_AZURE_CLIENT_ID          = azurerm_user_assigned_identity.gateway.client_id
     MCPGW_REGISTRY_REFRESH_SECONDS = "10"
   })
+
+  # OBS-001 (ADR 0013): OTLP export, only when an endpoint is set. The auth header is a
+  # Key Vault reference, so its value never enters Terraform state.
+  otlp_on = var.otlp_endpoint != null
+  otlp_env = local.otlp_on ? {
+    OTEL_EXPORTER_OTLP_ENDPOINT = var.otlp_endpoint
+    OTEL_SERVICE_NAME           = "mcpgw"
+    OTEL_RESOURCE_ATTRIBUTES    = "deployment.environment.name=lab,mcpgw.role=dataplane"
+  } : {}
 }
 
 resource "azurerm_resource_group" "this" {
@@ -223,6 +232,15 @@ resource "azurerm_container_app" "dataplane" {
     identity = azurerm_user_assigned_identity.gateway.id
   }
 
+  dynamic "secret" {
+    for_each = local.otlp_on ? [1] : []
+    content {
+      name                = "otlp-headers"
+      key_vault_secret_id = "${azurerm_key_vault.this.vault_uri}secrets/${var.otlp_headers_secret_name}"
+      identity            = azurerm_user_assigned_identity.gateway.id
+    }
+  }
+
   ingress {
     external_enabled = true
     target_port      = 8080
@@ -251,10 +269,17 @@ resource "azurerm_container_app" "dataplane" {
       cpu    = 0.5
       memory = "1Gi"
       dynamic "env" {
-        for_each = merge(local.common_env, { MCPGW_ROLE = "dataplane" })
+        for_each = merge(local.common_env, local.otlp_env, { MCPGW_ROLE = "dataplane" })
         content {
           name  = env.key
           value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = local.otlp_on ? [1] : []
+        content {
+          name        = "OTEL_EXPORTER_OTLP_HEADERS"
+          secret_name = "otlp-headers"
         }
       }
       liveness_probe {

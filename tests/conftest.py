@@ -154,11 +154,13 @@ class Upstream:
     seen_headers: list[dict[str, str]]
     calls: list[tuple[str, dict[str, Any] | None]]
     tools: list[types.Tool]
+    metas: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
 
 
 def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
     seen: list[dict[str, str]] = []
     calls: list[tuple[str, dict[str, Any] | None]] = []
+    metas: list[dict[str, Any]] = []
     tools = tools or [
         types.Tool(
             name="microsoft_docs_search",
@@ -189,6 +191,7 @@ def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
     ) -> types.CallToolResult:
         record(ctx)
         calls.append((params.name, params.arguments))
+        metas.append(dict(params.meta or {}))
         args = params.arguments or {}
         if params.name == "slow":  # not listed: for timeout tests
             await anyio.sleep(float(args.get("seconds", 1)))
@@ -209,7 +212,9 @@ def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
 
     server: Server[Any] = Server("stub-upstream", on_list_tools=list_tools, on_call_tool=call_tool)
     app = server.streamable_http_app(streamable_http_path="/api/mcp", host="upstream.test")
-    return Upstream(app=app, server=server, seen_headers=seen, calls=calls, tools=tools)
+    return Upstream(
+        app=app, server=server, seen_headers=seen, calls=calls, tools=tools, metas=metas
+    )
 
 
 # --- Gateway ----------------------------------------------------------------------------

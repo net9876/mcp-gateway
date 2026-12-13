@@ -63,6 +63,12 @@ variable "budget_contact_emails" {
   default = []
 }
 
+variable "otlp_endpoint" {
+  description = "Grafana Cloud OTLP endpoint (ADR 0013); set in the git-ignored terraform.tfvars after the Key Vault secret grafana-otlp-headers exists. null = export off."
+  type        = string
+  default     = null
+}
+
 variable "github_repository" {
   description = "owner/name of the repository whose deploy-lab workflow may deploy (OIDC)."
   type        = string
@@ -140,6 +146,7 @@ module "lab" {
   deployer_principal_name    = data.azuread_user.deployer.user_principal_name
   budget_amount              = var.budget_amount
   budget_contact_emails      = var.budget_contact_emails
+  otlp_endpoint              = var.otlp_endpoint
 }
 
 module "deploy_oidc" {

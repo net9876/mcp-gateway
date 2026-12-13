@@ -152,3 +152,19 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "otlp_endpoint" {
+  description = "OTLP/HTTP base URL for traces and metrics (ADR 0013), e.g. the Grafana Cloud stack's https://otlp-gateway-<zone>.grafana.net/otlp. null = export off."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.otlp_endpoint == null || can(regex("^https://", var.otlp_endpoint))
+    error_message = "otlp_endpoint must be an https:// URL."
+  }
+}
+
+variable "otlp_headers_secret_name" {
+  description = "Key Vault secret holding the OTEL_EXPORTER_OTLP_HEADERS value (the owner creates it before setting otlp_endpoint)."
+  type        = string
+  default     = "grafana-otlp-headers"
+}
