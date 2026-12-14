@@ -24,3 +24,18 @@ The first records the probe and tool inventory (the gateway sets `MCPGW_DATABASE
 1. Manifest in `sandbox` state, image built, scanned and given an SBOM in CI, app deployed (test agents only).
 2. Probe and evidence bundle from the gateway; findings and scan results reviewed.
 3. A pull request pins the tools, sets `lifecycle: approved` and adds the bundle. The owner's approval of that pull request is the approval record; its URL goes into the bundle's references.
+
+## Bundles in this folder
+
+| Server | Tier | Taken | State in the bundle |
+|---|---|---|---|
+| `minibank-mcp-l2.json` | T2 | 2026-12-13 | sandbox, one tool (`get_payment`), not yet pinned, no SEC-004 findings |
+| `minibank-policy-mcp.json` | T3 | 2026-12-13 | sandbox, one tool (`get_hold_policy`), not yet pinned, no SEC-004 findings |
+
+Both were taken in the lab gateway before the submission PR was applied, so they record what the reviewer approves: each tool's `definition_hash` is the hash pinned in the manifest by that PR.
+
+Known gaps, recorded rather than hidden:
+
+- **Image provenance.** The lab image was built by `scripts/lab-deploy.ps1` (`az acr build`) from the same commit as the image the CI run scanned, so the two digests differ. The signed path, where the deploy workflow verifies the cosign signature of the exact digest it rolls out, has not run yet.
+- **SBOM retention.** The SBOMs are CI artifacts, which GitHub keeps for 90 days. Long-term retention (onboarding procedure §12) needs them copied to durable storage.
+- **Image references** name the repository and digest only, not the lab's registry host.
