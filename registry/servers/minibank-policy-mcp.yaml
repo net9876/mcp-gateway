@@ -15,7 +15,7 @@ remotes:
 _meta:
   io.github.net9876.mcpgw/gateway:
     alias: minibank-policy-mcp
-    lifecycle: pending-approval  # 2026-12-13; see minibank-mcp-l2.yaml
+    lifecycle: approved          # 2026-12-14; see minibank-mcp-l2.yaml
     tier: T3                     # internal, non-customer reference documents
     hosting: internal
     owner_team: gateway-maintainers

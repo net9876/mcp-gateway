@@ -23,7 +23,10 @@ The first records the probe and tool inventory (the gateway sets `MCPGW_DATABASE
 
 1. Manifest in `sandbox` state, image built, scanned and given an SBOM in CI, app deployed (test agents only).
 2. Probe and evidence bundle from the gateway; findings and scan results reviewed.
-3. A pull request pins the tools, sets `lifecycle: approved` and adds the bundle. The owner's approval of that pull request is the approval record; its URL goes into the bundle's references.
+3. A submission pull request pins the tools, sets `lifecycle: pending-approval` and adds the bundle; its URL goes into the bundle's references. Once it is deployed, nobody reaches the server (not even test agents), so the definitions under review cannot change in use.
+4. An approval pull request sets `lifecycle: approved`. The registry allows no jump from `sandbox` to `approved`, so approval is always this separate change; the owner's approval of it is the approval record. Access is then by grants, with pins enforced.
+
+For the MiniBank copies: submission [#34](https://github.com/net9876/mcp-gateway/pull/34), approval in the pull request that changed this line.
 
 ## Bundles in this folder
 
