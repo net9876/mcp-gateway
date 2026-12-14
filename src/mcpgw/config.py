@@ -75,6 +75,18 @@ class Settings(BaseSettings):
     )
     opa_url: str = "http://localhost:8181"
     opa_timeout_seconds: float = 2.0
+    shadow_policy: bool = Field(
+        default=False,
+        description="POL-004: also evaluate data.mcpgw.shadow and audit where it differs from "
+        "the enforced policy; the shadow decision is never enforced.",
+    )
+    # --- DLP, R1 subset: secrets and card numbers (SEC-010, ADR 0014) --------------------
+    dlp_request_action: Literal["block", "log", "off"] = Field(
+        default="block", description="Tool arguments that match a rule. Manifests may override."
+    )
+    dlp_response_action: Literal["block", "redact", "log", "off"] = Field(
+        default="redact", description="Tool results that match a rule. Manifests may override."
+    )
     governance_namespace: str = "io.github.net9876.mcpgw/gateway"
     tool_separator: str = "."
     tools_cache_seconds: float = 60.0

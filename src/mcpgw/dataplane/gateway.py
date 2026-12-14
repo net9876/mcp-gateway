@@ -27,7 +27,7 @@ from mcp_types.jsonrpc import MISSING_REQUIRED_CLIENT_CAPABILITY
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
-from mcpgw.dataplane import pins, tracing
+from mcpgw.dataplane import dlp, pins, tracing
 from mcpgw.dataplane.admission import (
     AdmissionStore,
     AdmissionUnavailable,
@@ -41,7 +41,7 @@ from mcpgw.dataplane.limits import GatewayLimits, Rate, effective, json_depth, j
 from mcpgw.dataplane.metrics import TrafficMetrics
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.tokens import Principal, principal_from
-from mcpgw.policy.pdp import Decision, PolicyDecisionPoint
+from mcpgw.policy.pdp import SHADOW_UNAVAILABLE, Decision, PolicyDecisionPoint
 from mcpgw.registry.static import Registry, UpstreamServer
 
 log = logging.getLogger(__name__)
@@ -81,6 +81,7 @@ class GatewayDeps:
     collisions_reported: set[tuple[str, str, str]] = field(
         default_factory=set[tuple[str, str, str]]
     )
+    dlp_actions: dlp.DlpActions = field(default_factory=dlp.DlpActions)  # SEC-010 defaults
 
 
 # Per-request record (NFR-PERF-001, OBS-002): stages add milliseconds here while a request
@@ -152,6 +153,23 @@ LEASE_MARGIN_SECONDS = 30.0
 REFUSAL_POLICY = {"rate": RATE_LIMITED, "quota": QUOTA_EXCEEDED, "concurrency": CONCURRENCY_LIMITED}
 COLLISION = "mcpgw.tool_collision"
 UNBRIDGEABLE = "mcpgw.unbridgeable"
+DLP_REQUEST = "mcpgw.dlp_request"
+DLP_RESPONSE = "mcpgw.dlp_response"
+MAX_SHADOW_DIFFS = 20  # per tools/list audit event; the counts are always exact
+_KIND_WORDS = {"secret": "a secret", "pan": "a card number"}
+
+
+def _what(found: dlp.Scan) -> str:
+    return " and ".join(_KIND_WORDS[k] for k in found.kinds)
+
+
+def _shadow_result(enforced: Decision, shadow: Decision) -> str:
+    """POL-004: how the shadow policy's decision compares with the enforced one."""
+    if shadow.policy_id == SHADOW_UNAVAILABLE:
+        return "error"
+    if shadow.allow == enforced.allow:
+        return "match"
+    return "would_allow" if shadow.allow else "would_deny"
 
 
 def endpoint_scope(ctx: ServerRequestContext[Any]) -> str | None:
@@ -489,6 +507,17 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 deps.metrics.store("release", time.perf_counter() - t0, ok=False)
                 log.warning("lease release failed (%s); it expires after its TTL", exc)
 
+    def record_dlp(
+        event: AuditEvent, direction: str, action: str, found: dlp.Scan, server: str
+    ) -> None:
+        """SEC-010: rules and JSON pointers in the audit event and metrics, never values."""
+        event.detail.setdefault("dlp", {})[direction] = found.report(action)
+        per_rule: dict[str, int] = {}
+        for f in found.findings:
+            per_rule[f.rule] = per_rule.get(f.rule, 0) + 1
+        for rule, n in per_rule.items():
+            deps.metrics.dlp(direction, rule, action, server, n)
+
     def stamp(tool: types.Tool, server: UpstreamServer, exposed: str) -> types.Tool:
         meta = dict(tool.meta or {})
         meta[deps.governance_namespace] = {
@@ -573,6 +602,25 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             else:
                 visible.append(stamp(t, s, name))
         denied_by = sorted({d.policy_id for d in decisions if not d.allow})
+        shadow: dict[str, Any] = {}
+        for (s, t), d in zip(candidates, decisions, strict=True):
+            if d.shadow is None:  # POL-004: recorded, never enforced
+                continue
+            outcome = _shadow_result(d, d.shadow)
+            shadow[outcome] = shadow.get(outcome, 0) + 1
+            if outcome != "match" and len(shadow.setdefault("diffs", [])) < MAX_SHADOW_DIFFS:
+                shadow["diffs"].append(
+                    {
+                        "server": s.alias,
+                        "tool": t.name,
+                        "result": outcome,
+                        "enforced": d.policy_id,
+                        "shadow": d.shadow.policy_id,
+                    }
+                )
+        for outcome, n in shadow.items():
+            if outcome != "diffs":
+                deps.metrics.shadow("tools/list", outcome, None, n)
         # A 2026 upstream may describe output with any JSON Schema; 2025-era clients only
         # accept an object schema, and one such tool would fail the whole list for them.
         visible, dropped = _for_client_era(_protocol_version(ctx), visible)
@@ -593,6 +641,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     "filtered": len(candidates) - len(visible),
                     **({"upstream_errors": upstream_errors} if upstream_errors else {}),
                     **({"output_schemas_dropped": dropped} if dropped else {}),
+                    **({"shadow": shadow} if shadow else {}),
                 },
             )
         )
@@ -697,6 +746,24 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 "payload_too_deep",
             )
 
+        # SEC-010: secrets and card numbers in the arguments, before anything is forwarded.
+        actions = deps.dlp_actions.for_server(server.dlp)
+        if actions.request != "off" and arguments:
+            t0 = time.perf_counter()
+            found = dlp.scan(arguments)
+            _add_time("dlp", t0)
+            if found.count:
+                record_dlp(event, "request", actions.request, found, alias)
+                if actions.request == "block":
+                    paths = ", ".join(sorted({f.path for f in found.findings})[:5])
+                    refuse(
+                        ERR_FORBIDDEN,
+                        DLP_REQUEST,
+                        f"arguments contain {_what(found)} "
+                        f"(rules: {', '.join(found.rules)}; at {paths})",
+                        "dlp_blocked",
+                    )
+
         # Look the tool up in the (cached) upstream listing for its annotations; a tool the
         # upstream does not list is still subject to policy, and the upstream decides.
         tool_def: types.Tool | None = None
@@ -744,6 +811,14 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             )
         )
         _add_time("policy", t0)
+        if decision.shadow is not None:  # POL-004: recorded, never enforced
+            outcome = _shadow_result(decision, decision.shadow)
+            event.detail["shadow"] = {
+                "result": outcome,
+                "allow": decision.shadow.allow,
+                "policy_id": decision.shadow.policy_id,
+            }
+            deps.metrics.shadow("tools/call", outcome, alias)
         if not decision.allow:
             finish("deny", policy_id=decision.policy_id, error_code="forbidden")
             raise MCPError(
@@ -901,7 +976,8 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 ) from None
             breaker.success(permit)  # a tool error (isError) is an answer, not a failure
 
-            size = json_size(result.model_dump(mode="json", by_alias=True, exclude_none=True))
+            doc = result.model_dump(mode="json", by_alias=True, exclude_none=True)
+            size = json_size(doc)
             if size > tool_limits.max_response_bytes:
                 finish(
                     "error",
@@ -914,6 +990,35 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     f"Tool result is {size} bytes, limit {tool_limits.max_response_bytes}",
                     data={"policy_id": "mcpgw.payload_limit", "request_id": rid},
                 )
+            # SEC-010: the result may carry data the agent must not see.
+            if actions.response != "off":
+                t0 = time.perf_counter()
+                if actions.response == "redact":
+                    cleaned, found = dlp.redact(doc)
+                else:
+                    cleaned, found = doc, dlp.scan(doc)
+                _add_time("dlp", t0)
+                if found.count:
+                    record_dlp(event, "response", actions.response, found, alias)
+                    if actions.response == "block":
+                        reason = (
+                            f"the tool result contains {_what(found)} "
+                            f"(rules: {', '.join(found.rules)}); it was withheld, "
+                            "but the tool did run"
+                        )
+                        finish(
+                            "deny",
+                            policy_id=DLP_RESPONSE,
+                            upstream_status="tool_error" if result.is_error else "ok",
+                            error_code="dlp_blocked",
+                        )
+                        raise MCPError(
+                            ERR_FORBIDDEN,
+                            f"Denied by policy {DLP_RESPONSE}: {reason}",
+                            data={"policy_id": DLP_RESPONSE, "reason": reason, "request_id": rid},
+                        )
+                    if actions.response == "redact":
+                        result = types.CallToolResult.model_validate(cleaned)
             result = _result_for_client_era(_protocol_version(ctx), result, event.detail)
             finish(
                 "allow",

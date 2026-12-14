@@ -280,10 +280,11 @@ async def running_gateway(
     secrets: SecretCache | None = None,
     state_store: StateStore | None = None,
     admission_store: AdmissionStore | None = None,
+    pdp: FakePdp | None = None,
     **settings_overrides: Any,
 ) -> AsyncIterator[Harness]:
     audit = MemorySink()
-    pdp = FakePdp()
+    pdp = pdp or FakePdp()
     upstream = upstream or make_upstream()
 
     async def fetch_jwks() -> dict[str, Any]:

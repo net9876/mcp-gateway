@@ -264,6 +264,28 @@
         }
       ]
     },
+    "dlp": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "DLP actions for this server (SEC-010, ADR 0014); unset values fall back to gateway settings. Third-party servers may not relax the request action.",
+      "properties": {
+        "request": {
+          "enum": [
+            "block",
+            "log",
+            "off"
+          ]
+        },
+        "response": {
+          "enum": [
+            "block",
+            "redact",
+            "log",
+            "off"
+          ]
+        }
+      }
+    },
     "upstream_headers": {
       "type": "object",
       "maxProperties": 16,

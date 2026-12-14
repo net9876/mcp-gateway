@@ -361,6 +361,19 @@ def _audit_verify_export(args: argparse.Namespace) -> int:
     return 0 if out["ok"] else 1
 
 
+def _shadow_report(args: argparse.Namespace) -> int:
+    """POL-004: where the shadow policy disagrees with the enforced one."""
+    import fileinput
+    import json
+
+    from mcpgw.policy.shadow_report import differs, report
+
+    with fileinput.input(files=args.files or ("-",), encoding="utf-8") as lines:
+        summary = report(lines, top=args.top)
+    print(json.dumps(summary, indent=2))
+    return 1 if args.fail_on_diff and differs(summary) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mcpgw")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -455,6 +468,18 @@ def main(argv: list[str] | None = None) -> int:
         help="blob container URL or directory (else MCPGW_AUDIT_EXPORT_URL)",
     )
     p_ax.set_defaults(func=_audit_verify_export)
+    p_po = sub.add_parser("policy", help="policy rollout")
+    pol = p_po.add_subparsers(dest="policy_cmd", required=True)
+    p_sr = pol.add_parser(
+        "shadow-report",
+        help="where the shadow policy disagrees with the enforced one (audit JSON lines)",
+    )
+    p_sr.add_argument("files", nargs="*", help="audit log files; none or '-' = stdin")
+    p_sr.add_argument("--top", type=int, default=50, help="differences to list")
+    p_sr.add_argument(
+        "--fail-on-diff", action="store_true", help="exit 1 if any decision would change"
+    )
+    p_sr.set_defaults(func=_shadow_report)
     args = parser.parse_args(argv)
     return int(args.func(args))
 

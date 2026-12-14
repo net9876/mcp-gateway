@@ -109,3 +109,17 @@ async def test_handshake_client_session_survives_on_deployed_gateway() -> None:
             },
         )
         assert r.status_code == 404
+
+
+@pytest.mark.req("SEC-010")
+async def test_card_number_never_reaches_an_upstream() -> None:
+    """M6f: the lab runs the default DLP actions, so a card number in the arguments is
+    refused before it is forwarded (test number from the card networks, not an account)."""
+    token = await sample_token()
+    async with client(token) as c:
+        with pytest.raises(MCPError) as exc:
+            await c.call_tool("everything.echo", {"message": "card 4111 1111 1111 1111"})
+        assert exc.value.code == -32003
+        assert "mcpgw.dlp_request" in exc.value.message
+        result = await c.call_tool("everything.echo", {"message": "no card here"})
+        assert not result.is_error

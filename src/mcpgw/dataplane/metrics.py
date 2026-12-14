@@ -57,6 +57,13 @@ class TrafficMetrics:
             unit="s",
             description="Time per stage of a tools/call; 'gateway' is the gateway's own share",
         )
+        self._dlp = meter.create_counter(
+            "mcpgw.dlp.findings", description="DLP rule matches in tool arguments and results"
+        )
+        self._shadow = meter.create_counter(
+            "mcpgw.policy.shadow",
+            description="Shadow policy decisions compared with the enforced ones (POL-004)",
+        )
         meter.create_observable_gauge(
             "mcpgw.breaker.state",
             callbacks=[self._observe_breakers],
@@ -103,6 +110,18 @@ class TrafficMetrics:
             stage_labels = _labels(method=method, server=server, stage=stage)
             self._stage_duration.record(ms / 1000, dict(stage_labels))
             self._count("stages", stage_labels)
+
+    def dlp(self, direction: str, rule: str, action: str, server: str, n: int = 1) -> None:
+        """SEC-010: ``rule`` is one of the fixed rule ids, so labels stay bounded."""
+        labels = _labels(direction=direction, rule=rule, action=action, server=server)
+        self._dlp.add(n, dict(labels))
+        self._count("dlp", labels, n)
+
+    def shadow(self, method: str, result: str, server: str | None, n: int = 1) -> None:
+        """POL-004: result is match, would_allow, would_deny or error."""
+        labels = _labels(method=method, result=result, server=server)
+        self._shadow.add(n, dict(labels))
+        self._count("shadow", labels, n)
 
     def transition(self, server: str, new: State) -> None:
         labels = _labels(server=server, to=new)
