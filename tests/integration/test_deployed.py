@@ -9,10 +9,12 @@ Run with: uv run pytest -m live tests/integration/test_deployed.py
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import httpx2
 import mcp_types as types
 import pytest
+import yaml
 from dotenv import dotenv_values
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -33,6 +35,7 @@ if not all(ENV.get(k) for k in NEEDED):
 
 URL = ENV["MCPGW_DEPLOYED_URL"].rstrip("/")
 BASE = URL.removesuffix("/mcp")
+REGISTRY = Path(__file__).resolve().parents[2] / "registry"
 
 
 async def sample_token() -> str:
@@ -125,14 +128,40 @@ async def test_card_number_never_reaches_an_upstream() -> None:
         assert not result.is_error
 
 
+MINIBANK_TOOLS = {
+    "minibank-mcp-l2": "minibank-mcp-l2.get_payment",
+    "minibank-policy-mcp": "minibank-policy-mcp.get_hold_policy",
+}
+
+
+def manifest_lifecycle(alias: str) -> str:
+    """The lifecycle in the checked-out manifest, which is what a deploy of this commit
+    serves. Run the live tests against the gateway deployed from the same commit."""
+    doc = yaml.safe_load((REGISTRY / "servers" / f"{alias}.yaml").read_text())
+    return str(doc["_meta"]["io.github.net9876.mcpgw/gateway"]["lifecycle"])
+
+
 @pytest.mark.req("ONB-008")
 async def test_internal_minibank_servers_through_the_gateway() -> None:
     """M6g: the gateway's copies of MiniBank's two MCP servers, internal upstreams in the
-    gateway's own environment, reached by the sample agent like any other server."""
+    gateway's own environment. In sandbox (test agents) and once approved (grants) the
+    sample agent reaches them like any other server; while pending approval nobody does
+    (authz.rego mcpgw.server_not_approved), so the definitions under review stay frozen."""
+    states = {alias: manifest_lifecycle(alias) for alias in MINIBANK_TOOLS}
+    if not all(s in ("sandbox", "approved") for s in states.values()):
+        assert set(states.values()) == {"pending-approval"}, states
+        token = await sample_token()
+        async with client(token) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            assert not set(MINIBANK_TOOLS.values()) & names, names
+            with pytest.raises(MCPError) as exc:
+                await c.call_tool("minibank-mcp-l2.get_payment", {"payment_id": "PAY-1042"})
+            assert "mcpgw.server_not_approved" in exc.value.message
+        return
     token = await sample_token()
     async with client(token) as c:
         names = {t.name for t in (await c.list_tools()).tools}
-        assert {"minibank-mcp-l2.get_payment", "minibank-policy-mcp.get_hold_policy"} <= names
+        assert set(MINIBANK_TOOLS.values()) <= names
         held = await c.call_tool("minibank-mcp-l2.get_payment", {"payment_id": "PAY-1042"})
         assert not held.is_error
         assert held.structured_content == {

@@ -14,10 +14,11 @@ remotes:
 _meta:
   io.github.net9876.mcpgw/gateway:
     alias: minibank-mcp-l2
-    # sandbox -> pending-approval (2026-12-13): probed from the gateway, image scanned, SBOM
-    # and evidence bundle recorded. Only test agents reach it until the owner's reviewed PR
-    # sets lifecycle: approved.
-    lifecycle: pending-approval
+    # sandbox -> pending-approval (2026-12-13, PR #34): probed from the gateway, image
+    # scanned, SBOM and evidence bundle recorded; nobody reached it while under review.
+    # pending-approval -> approved (2026-12-14): the owner's review of this change is the
+    # approval record. Access is now by grants (registry/agents/), pins enforced.
+    lifecycle: approved
     tier: T2                     # reads payment records (synthetic here, customer data by profile)
     hosting: internal
     owner_team: gateway-maintainers
