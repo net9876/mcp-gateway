@@ -82,6 +82,9 @@ jobs:
           version: 1.23.2
       - run: opa fmt --list --fail policies
       - run: opa test policies -v
+      # Load the policy exactly as the sidecar does (docker/opa.Dockerfile): only the policy
+      # directory, without the tests, so type errors that the test run does not reach fail here.
+      - run: opa check policies/mcpgw
 
   terraform:
     runs-on: ubuntu-latest
