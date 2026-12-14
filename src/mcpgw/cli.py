@@ -137,6 +137,44 @@ def _manifest_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ref(value: str) -> str:
+    if "=" not in value or not value.split("=", 1)[0]:
+        raise argparse.ArgumentTypeError("expected KEY=VALUE")
+    return value
+
+
+def _evidence(args: argparse.Namespace) -> int:
+    """ONB-008: print the onboarding evidence bundle of one server as JSON."""
+    import json
+    import os
+
+    import anyio
+
+    from mcpgw.store.db import make_engine, sessionmaker, transaction
+    from mcpgw.store.evidence import bundle
+
+    db_url = args.database_url or os.environ.get("MCPGW_DATABASE_URL")
+    if not db_url:
+        print("error: no database (--database-url or MCPGW_DATABASE_URL)", file=sys.stderr)
+        return 1
+    refs = dict(r.split("=", 1) for r in args.ref)
+
+    async def run() -> int:
+        engine = make_engine(db_url)
+        try:
+            async with transaction(sessionmaker(engine)) as session:
+                doc = await bundle(session, args.alias, references=refs)
+        except LookupError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        finally:
+            await engine.dispose()
+        print(json.dumps(doc, indent=2, sort_keys=True))
+        return 0
+
+    return anyio.run(run)
+
+
 def _probe(args: argparse.Namespace) -> int:
     """Probe upstreams; print protocol revision, tools and the pinned_tools block."""
     import os
@@ -410,6 +448,18 @@ def main(argv: list[str] | None = None) -> int:
     p_pr.add_argument("--actor", default="cli")
     p_pr.add_argument("--timeout", type=float, default=30.0)
     p_pr.set_defaults(func=_probe)
+    p_ev = sub.add_parser("evidence", help="onboarding evidence bundle of a server (ONB-008)")
+    p_ev.add_argument("alias")
+    p_ev.add_argument("--database-url", default=None, help="else MCPGW_DATABASE_URL")
+    p_ev.add_argument(
+        "--ref",
+        action="append",
+        default=[],
+        type=_ref,
+        metavar="KEY=VALUE",
+        help="evidence kept elsewhere: image digest, scan run, SBOM, approval PR (repeatable)",
+    )
+    p_ev.set_defaults(func=_evidence)
     p_su = sub.add_parser("suspend", help="kill switch: suspend a server, tool or agent")
     p_su.add_argument("kind", choices=["server", "tool", "agent"])
     p_su.add_argument("target", help="server alias, '<alias>.<tool>' or agent name")

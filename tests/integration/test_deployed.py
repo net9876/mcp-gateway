@@ -123,3 +123,26 @@ async def test_card_number_never_reaches_an_upstream() -> None:
         assert "mcpgw.dlp_request" in exc.value.message
         result = await c.call_tool("everything.echo", {"message": "no card here"})
         assert not result.is_error
+
+
+@pytest.mark.req("ONB-008")
+async def test_internal_minibank_servers_through_the_gateway() -> None:
+    """M6g: the gateway's copies of MiniBank's two MCP servers, internal upstreams in the
+    gateway's own environment, reached by the sample agent like any other server."""
+    token = await sample_token()
+    async with client(token) as c:
+        names = {t.name for t in (await c.list_tools()).tools}
+        assert {"minibank-mcp-l2.get_payment", "minibank-policy-mcp.get_hold_policy"} <= names
+        held = await c.call_tool("minibank-mcp-l2.get_payment", {"payment_id": "PAY-1042"})
+        assert not held.is_error
+        assert held.structured_content == {
+            "payment_id": "PAY-1042",
+            "status": "held",
+            "reason": "BEN_VERIFICATION",
+        }
+        policy = await c.call_tool(
+            "minibank-policy-mcp.get_hold_policy", {"reason_code": "BEN_VERIFICATION"}
+        )
+        assert not policy.is_error and policy.structured_content is not None
+        assert policy.structured_content["policyId"] == "MB-BEN-001"
+        assert policy.structured_content["markdown"].strip()

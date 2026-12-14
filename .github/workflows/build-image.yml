@@ -30,7 +30,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$EVENT" != pull_request ]; then echo "image=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          pattern='^(src/|docker/|pyproject\.toml$|uv\.lock$|\.github/workflows/(build-image|deploy-lab)\.yml$)'
+          pattern='^(src/|docker/|servers/|pyproject\.toml$|uv\.lock$|\.github/workflows/(build-image|deploy-lab)\.yml$)'
           if git diff --name-only "$BASE...$HEAD" | grep -qE "$pattern"; then
             echo "image=true" >> "$GITHUB_OUTPUT"
           else
@@ -189,3 +189,63 @@ jobs:
         with:
           name: sbom-mcpgw-everything
           path: sbom-mcpgw-everything.cdx.json
+
+  minibank:
+    # M6g: the gateway's copies of MiniBank's MCP servers (servers/), internal upstreams.
+    needs: changes
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [minibank-mcp-l2, minibank-policy-mcp]
+    env:
+      IMAGE: ${{ needs.changes.outputs.image }}
+    steps:
+      - if: env.IMAGE == 'true'
+        uses: actions/checkout@v7
+      - if: env.IMAGE == 'true'
+        uses: docker/setup-buildx-action@v4
+      - if: env.IMAGE == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/${{ matrix.server }}.Dockerfile
+          push: false
+          load: true
+          tags: mcpgw-${{ matrix.server }}:ci
+      - name: smoke (read-only root, no capabilities, tools/list)
+        if: env.IMAGE == 'true'
+        env:
+          SERVER: ${{ matrix.server }}
+        run: |
+          docker run -d --name srv -p 8000:8000 --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges "mcpgw-$SERVER:ci"
+          list='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+          for i in $(seq 1 30); do
+            out="$(curl -fsS localhost:8000/mcp -H 'Content-Type: application/json' \
+              -H 'Accept: application/json, text/event-stream' \
+              -H 'MCP-Protocol-Version: 2025-11-25' -d "$list" 2>/dev/null)" && break
+            sleep 1
+          done
+          echo "$out" | grep -qE '"name":"(get_payment|get_hold_policy)"' || { docker logs srv; exit 1; }
+      - name: trivy (HIGH/CRITICAL)
+        if: env.IMAGE == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mcpgw-${{ matrix.server }}:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: SBOM (CycloneDX, SEC-009)
+        if: env.IMAGE == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mcpgw-${{ matrix.server }}:ci
+          scan-type: image
+          format: cyclonedx
+          output: sbom-mcpgw-${{ matrix.server }}.cdx.json
+      - if: env.IMAGE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-mcpgw-${{ matrix.server }}
+          path: sbom-mcpgw-${{ matrix.server }}.cdx.json

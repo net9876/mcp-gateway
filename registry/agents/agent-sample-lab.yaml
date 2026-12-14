@@ -10,3 +10,5 @@ grants:
   - server: everything-stdio   # sandbox: the stdio host (M5)
   - server: deepwiki
   - server: github         # sandbox: allowed as a test agent only
+  - server: minibank-mcp-l2       # M6g: internal servers, onboarding
+  - server: minibank-policy-mcp

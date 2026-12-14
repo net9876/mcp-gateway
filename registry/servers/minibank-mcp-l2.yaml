@@ -1,0 +1,27 @@
+# MiniBank payments MCP server, the gateway's copy (servers/minibank-mcp-l2). First internal
+# server through the full onboarding procedure (M6g, ONB-008). Runs as the internal-only
+# Container App `minibank-mcp-l2` in the gateway's lab environment; no access to MiniBank.
+# Evidence: docs/onboarding/evidence/minibank-mcp-l2.md
+$schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+name: io.github.net9876/minibank-mcp-l2
+title: MiniBank payments
+description: Status and hold reason of synthetic MiniBank payments (read-only).
+version: "2026.12.13"   # the copy's onboarding date; the server publishes no version
+repository: {url: "https://github.com/net9876/mcp-gateway", source: github, subfolder: servers/minibank-mcp-l2}
+remotes:
+  - type: streamable-http
+    url: http://minibank-mcp-l2/mcp   # Container App name, port 80 inside the environment
+_meta:
+  io.github.net9876.mcpgw/gateway:
+    alias: minibank-mcp-l2
+    # sandbox: only test agents reach it until the probe, scans and review are recorded
+    # and a reviewed PR pins the tools and sets lifecycle: approved.
+    lifecycle: sandbox
+    tier: T2                     # reads payment records (synthetic here, customer data by profile)
+    hosting: internal
+    owner_team: gateway-maintainers
+    data_classification: confidential
+    egress_hosts: [minibank-mcp-l2]
+    private_network: true        # reached inside the Container Apps environment
+    destructive_tools: []
+    test_agents: [agent-sample-lab]

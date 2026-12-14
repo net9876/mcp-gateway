@@ -117,7 +117,13 @@ def final_stage(dockerfile: str) -> str:
 
 @pytest.mark.req("SEC-008")
 @pytest.mark.parametrize(
-    "dockerfile", ["docker/stdio-host.Dockerfile", "docker/everything.Dockerfile"]
+    "dockerfile",
+    [
+        "docker/stdio-host.Dockerfile",
+        "docker/everything.Dockerfile",
+        "docker/minibank-mcp-l2.Dockerfile",
+        "docker/minibank-policy-mcp.Dockerfile",
+    ],
 )
 def test_server_images_run_as_non_root(dockerfile: str) -> None:
     users = re.findall(r"(?m)^USER\s+(\S+)", final_stage(read(dockerfile)))
@@ -126,11 +132,13 @@ def test_server_images_run_as_non_root(dockerfile: str) -> None:
 
 
 @pytest.mark.req("SEC-008")
-def test_stdio_smoke_runs_read_only_without_capabilities() -> None:
+@pytest.mark.parametrize("job", ["stdio-host", "everything", "minibank"])
+def test_server_smoke_runs_read_only_without_capabilities(job: str) -> None:
     wf = read(".github/workflows/build-image.yml")
-    job = wf.split("  stdio-host:", 1)[1].split("\n  everything:", 1)[0]
+    found = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  [\w-]+:\n|\Z)", wf)
+    assert found, f"build-image.yml has no {job} job"
     for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges"):
-        assert flag in job, f"stdio-host smoke test lost {flag}"
+        assert flag in found.group(1), f"{job} smoke test lost {flag}"
 
 
 @pytest.mark.req("SEC-008")
@@ -154,8 +162,8 @@ def test_stdio_host_identity_can_only_pull_images() -> None:
 @pytest.mark.req("SEC-009")
 def test_every_image_is_scanned_and_gets_an_sbom() -> None:
     wf = read(".github/workflows/build-image.yml")
-    tags = re.findall(r"(?m)^\s+tags:\s+(\S+:ci)\s*$", wf)
-    assert len(tags) == 3
+    tags = re.findall(r"(?m)^\s+tags:\s+(.+:ci)\s*$", wf)
+    assert len(tags) == 4  # gateway, stdio host, everything, the MiniBank matrix
     for tag in tags:
         scans = re.findall(rf"image-ref: {re.escape(tag)}\n((?:\s+[\w-]+: .+\n)+)", wf + "\n")
         blocking = [s for s in scans if 'exit-code: "1"' in s and "CRITICAL" in s]
