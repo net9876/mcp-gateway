@@ -29,9 +29,11 @@ candidate_reasons := []
 # The enforced decision the candidates refine.
 base := authz.decision
 
+# array.slice, not candidate_reasons[0]: the literal [] above has the static type "empty
+# array", and indexing it is a type error that stops OPA from loading the bundle.
 decision := d if {
-	count(candidate_reasons) > 0
-	d := object.union({"allow": false}, candidate_reasons[0])
+	some first in array.slice(candidate_reasons, 0, 1)
+	d := object.union({"allow": false}, first)
 } else := base
 
 batch := [d |
