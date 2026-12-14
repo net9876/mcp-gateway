@@ -58,7 +58,7 @@ az containerapp update -g $lab.resource_group -n $lab.controlplane_app --contain
 az containerapp update -g $lab.resource_group -n everything-stdio --container-name stdio-host --image "$server/mcpgw-stdio-everything:$ImageTag" -o none
 az containerapp update -g $lab.resource_group -n everything --container-name everything --image "$server/mcpgw-everything:$ImageTag" -o none
 foreach ($s in 'minibank-mcp-l2', 'minibank-policy-mcp') {
-  az containerapp update -g $lab.resource_group -n $s --container-name server --image "$server/mcpgw-${s}:$ImageTag" -o none
+  az containerapp update -g $lab.resource_group -n "mcpgw-$s" --container-name server --image "$server/mcpgw-${s}:$ImageTag" -o none
 }
 az containerapp job update -g $lab.resource_group -n $lab.audit_export_job --container-name export --image "$server/mcpgw:$ImageTag" -o none
 Wait-GatewayHealthy $url

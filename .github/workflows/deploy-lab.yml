@@ -84,9 +84,9 @@ jobs:
             --container-name stdio-host --image "${mcpgw_stdio_everything}" -o none
           az containerapp update -g "$RG" -n everything \
             --container-name everything --image "${mcpgw_everything}" -o none
-          az containerapp update -g "$RG" -n minibank-mcp-l2 \
+          az containerapp update -g "$RG" -n mcpgw-minibank-mcp-l2 \
             --container-name server --image "${mcpgw_minibank_mcp_l2}" -o none
-          az containerapp update -g "$RG" -n minibank-policy-mcp \
+          az containerapp update -g "$RG" -n mcpgw-minibank-policy-mcp \
             --container-name server --image "${mcpgw_minibank_policy_mcp}" -o none
           az containerapp job update -g "$RG" -n caj-mcpgw-audit-export \
             --container-name export --image "${mcpgw}" -o none
