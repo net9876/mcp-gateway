@@ -9,5 +9,6 @@
 !registry/
 !policies/
 !docker/stdio-servers/
+!servers/
 **/__pycache__
 **/*.pyc

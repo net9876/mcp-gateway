@@ -54,6 +54,9 @@ packages = ["src/mcpgw"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
+# Copies of MiniBank's servers (M6g): kept as close to the originals as possible, so they
+# follow the originals' style, not this project's. Their images are scanned in CI.
+extend-exclude = ["servers"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF"]

@@ -1,0 +1,13 @@
+# Internal test servers
+
+Copies of MiniBank's two MCP servers, run in the gateway's own lab environment so they can be onboarded through the full procedure (M6g, ONB-008) without touching MiniBank's resources. MiniBank and this repository have the same owner and the MIT license.
+
+| Folder | Original | What changed |
+|---|---|---|
+| `minibank-mcp-l2/` | MiniBank exercise server `minibank-mcp-l2` | Nothing in the code; header comments only. Two synthetic payments. |
+| `minibank-policy-mcp/` | MiniBank exercise server `minibank-policy-mcp` | Reads the policy library from `policy-library/` in its image instead of MiniBank's blob storage: no Azure SDK, no identity. |
+| `minibank-policy-mcp/policy-library/` | [net9876/minibank](https://github.com/net9876/minibank) `data/policy-library` | Copied as is: three synthetic hold policies and their manifest. |
+
+Images: `docker/minibank-mcp-l2.Dockerfile` and `docker/minibank-policy-mcp.Dockerfile`. Manifests: `registry/servers/minibank-mcp-l2.yaml` and `minibank-policy-mcp.yaml`. Evidence bundles: `docs/onboarding/evidence/`.
+
+The servers use the 1.x MCP Python SDK (FastMCP, stateless Streamable HTTP, JSON responses), so they are also the lab's 2025-era internal upstreams.

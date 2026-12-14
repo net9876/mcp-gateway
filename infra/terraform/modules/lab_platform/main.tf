@@ -439,6 +439,65 @@ resource "azurerm_container_app" "everything" {
   depends_on = [azurerm_role_assignment.stdio_acr_pull]
 }
 
+# MiniBank's two MCP servers, as the gateway's own copies (servers/, M6g): onboarded through
+# the full procedure without reaching MiniBank's environment, storage or identities. Both
+# are internal-only, pull with the fixture identity (AcrPull only) and hold no secrets; the
+# policy copy reads the synthetic policy library baked into its image. The app name is the
+# host name in registry/servers/<name>.yaml.
+locals {
+  minibank_servers = {
+    "minibank-mcp-l2"     = "mcpgw-minibank-mcp-l2"
+    "minibank-policy-mcp" = "mcpgw-minibank-policy-mcp"
+  }
+}
+
+resource "azurerm_container_app" "minibank" {
+  for_each                     = local.minibank_servers
+  name                         = each.key
+  resource_group_name          = local.rg_name
+  container_app_environment_id = azurerm_container_app_environment.this.id
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
+  tags                         = local.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.stdio.id]
+  }
+
+  registry {
+    server   = local.acr_server
+    identity = azurerm_user_assigned_identity.stdio.id
+  }
+
+  ingress {
+    external_enabled = false
+    target_port      = 8000
+    transport        = "auto"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 1
+    container {
+      name   = "server"
+      image  = "${local.acr_server}/${each.value}:${var.image_tag}"
+      cpu    = 0.25
+      memory = "0.5Gi"
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [template[0].container[0].image] # rolled out like the apps
+  }
+
+  depends_on = [azurerm_role_assignment.stdio_acr_pull]
+}
+
 # --- Audit export (AUD-003, ADR 0012) ---------------------------------------------------
 # A daily job exports the audit hash chain from PostgreSQL to a write-once container.
 # The container has a time-based retention policy: blobs can be created and read, never

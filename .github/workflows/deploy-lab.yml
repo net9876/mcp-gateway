@@ -45,7 +45,9 @@ jobs:
         run: |
           for img in mcpgw:docker/Dockerfile mcpgw-opa:docker/opa.Dockerfile \
                      mcpgw-stdio-everything:docker/stdio-host.Dockerfile \
-                     mcpgw-everything:docker/everything.Dockerfile; do
+                     mcpgw-everything:docker/everything.Dockerfile \
+                     mcpgw-minibank-mcp-l2:docker/minibank-mcp-l2.Dockerfile \
+                     mcpgw-minibank-policy-mcp:docker/minibank-policy-mcp.Dockerfile; do
             az acr build -r "$ACR" -t "${img%%:*}:$TAG" -f "${img#*:}" . --no-logs -o none
           done
       - name: sign images (cosign keyless)
@@ -54,7 +56,8 @@ jobs:
           token="$(az acr login -n "$ACR" --expose-token --query accessToken -o tsv)"
           echo "::add-mask::$token"
           echo "$token" | cosign login "$server" -u 00000000-0000-0000-0000-000000000000 --password-stdin
-          for repo in mcpgw mcpgw-opa mcpgw-stdio-everything mcpgw-everything; do
+          for repo in mcpgw mcpgw-opa mcpgw-stdio-everything mcpgw-everything \
+                      mcpgw-minibank-mcp-l2 mcpgw-minibank-policy-mcp; do
             digest="$(az acr repository show -n "$ACR" --image "$repo:$TAG" --query digest -o tsv)"
             cosign sign --yes "$server/$repo@$digest"
             echo "${repo//-/_}=$server/$repo@$digest" >> "$GITHUB_ENV"
@@ -63,7 +66,8 @@ jobs:
         env:
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/deploy-lab.yml@${{ github.ref }}
         run: |
-          for ref in "${mcpgw}" "${mcpgw_opa}" "${mcpgw_stdio_everything}" "${mcpgw_everything}"; do
+          for ref in "${mcpgw}" "${mcpgw_opa}" "${mcpgw_stdio_everything}" "${mcpgw_everything}" \
+                     "${mcpgw_minibank_mcp_l2}" "${mcpgw_minibank_policy_mcp}"; do
             cosign verify "$ref" --certificate-identity "$IDENTITY" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com -o text > /dev/null
             echo "verified $ref"
@@ -80,6 +84,10 @@ jobs:
             --container-name stdio-host --image "${mcpgw_stdio_everything}" -o none
           az containerapp update -g "$RG" -n everything \
             --container-name everything --image "${mcpgw_everything}" -o none
+          az containerapp update -g "$RG" -n minibank-mcp-l2 \
+            --container-name server --image "${mcpgw_minibank_mcp_l2}" -o none
+          az containerapp update -g "$RG" -n minibank-policy-mcp \
+            --container-name server --image "${mcpgw_minibank_policy_mcp}" -o none
           az containerapp job update -g "$RG" -n caj-mcpgw-audit-export \
             --container-name export --image "${mcpgw}" -o none
       - name: smoke test

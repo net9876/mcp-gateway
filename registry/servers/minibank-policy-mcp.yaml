@@ -1,0 +1,26 @@
+# MiniBank payment-hold policy MCP server, the gateway's copy (servers/minibank-policy-mcp).
+# Second internal server through the full onboarding procedure (M6g, ONB-008). Runs as the
+# internal-only Container App `minibank-policy-mcp` in the gateway's lab environment and reads
+# the synthetic policy library in its image, not MiniBank's storage.
+# Evidence: docs/onboarding/evidence/minibank-policy-mcp.md
+$schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+name: io.github.net9876/minibank-policy-mcp
+title: MiniBank hold policies
+description: Currently effective MiniBank payment-hold policy for a reason code (read-only).
+version: "2026.12.13"   # the copy's onboarding date; the server publishes no version
+repository: {url: "https://github.com/net9876/mcp-gateway", source: github, subfolder: servers/minibank-policy-mcp}
+remotes:
+  - type: streamable-http
+    url: http://minibank-policy-mcp/mcp
+_meta:
+  io.github.net9876.mcpgw/gateway:
+    alias: minibank-policy-mcp
+    lifecycle: sandbox           # see minibank-mcp-l2.yaml
+    tier: T3                     # internal, non-customer reference documents
+    hosting: internal
+    owner_team: gateway-maintainers
+    data_classification: internal
+    egress_hosts: [minibank-policy-mcp]
+    private_network: true
+    destructive_tools: []
+    test_agents: [agent-sample-lab]
