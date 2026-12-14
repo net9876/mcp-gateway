@@ -442,8 +442,10 @@ resource "azurerm_container_app" "everything" {
 # MiniBank's two MCP servers, as the gateway's own copies (servers/, M6g): onboarded through
 # the full procedure without reaching MiniBank's environment, storage or identities. Both
 # are internal-only, pull with the fixture identity (AcrPull only) and hold no secrets; the
-# policy copy reads the synthetic policy library baked into its image. The app name is the
-# host name in registry/servers/<name>.yaml.
+# policy copy reads the synthetic policy library baked into its image. Key: registry alias;
+# value: app name (= image repository, the host in registry/servers/<alias>.yaml). The
+# mcpgw- prefix is required: the lab resource group also holds MiniBank's own apps, and
+# MiniBank's minibank-mcp-l2 already uses that name.
 locals {
   minibank_servers = {
     "minibank-mcp-l2"     = "mcpgw-minibank-mcp-l2"
@@ -453,7 +455,7 @@ locals {
 
 resource "azurerm_container_app" "minibank" {
   for_each                     = local.minibank_servers
-  name                         = each.key
+  name                         = each.value
   resource_group_name          = local.rg_name
   container_app_environment_id = azurerm_container_app_environment.this.id
   revision_mode                = "Single"
