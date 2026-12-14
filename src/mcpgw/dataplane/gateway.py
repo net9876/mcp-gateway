@@ -27,7 +27,7 @@ from mcp_types.jsonrpc import MISSING_REQUIRED_CLIENT_CAPABILITY
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
-from mcpgw.dataplane import dlp, pins, tracing
+from mcpgw.dataplane import dlp, pins, toolscan, tracing
 from mcpgw.dataplane.admission import (
     AdmissionStore,
     AdmissionUnavailable,
@@ -202,12 +202,44 @@ def report_collision(deps: GatewayDeps, server: str, name: str, problem: str) ->
 PIN_POLICY = {"drifted": "mcpgw.tool_drift", "unpinned": "mcpgw.tool_not_pinned"}
 
 
+def report_flagged(
+    deps: GatewayDeps, server: UpstreamServer, tool: types.Tool, found: tuple[Any, ...]
+) -> None:
+    """SEC-004: audit each flagged definition once per process (rules and paths only)."""
+    key = (server.alias, tool.name, "flagged:" + pins.definition_hash(tool))
+    if key in deps.drift_reported:
+        return
+    deps.drift_reported.add(key)
+    log.warning("tool %s.%s hidden: definition flagged for review", server.alias, tool.name)
+    deps.audit.emit(
+        AuditEvent(
+            method="registry/flagged",
+            decision="deny",
+            request_id=uuid.uuid4().hex,
+            server=server.alias,
+            tool=tool.name,
+            policy_id=toolscan.FLAGGED,
+            detail={"findings": [str(f) for f in found[:20]]},
+        )
+    )
+
+
 def pinned_tools(
     deps: GatewayDeps, server: UpstreamServer, tools: list[types.Tool]
 ) -> list[types.Tool]:
-    """Tools the gateway may serve for ``server``; report each new drift once (LIFE-002)."""
+    """Tools the gateway may serve for ``server``; report each new drift once (LIFE-002).
+
+    Without enforced pins, a tool whose definition is flagged (SEC-004) is not served:
+    pinning it is the review that lets it through."""
     if not pins.enforced(server):
-        return tools
+        out_unpinned: list[types.Tool] = []
+        for tool in tools:
+            found = toolscan.scan(tool)
+            if found:
+                report_flagged(deps, server, tool, found)
+            else:
+                out_unpinned.append(tool)
+        return out_unpinned
     assert server.pinned_tools is not None
     out: list[types.Tool] = []
     for tool in tools:
@@ -798,6 +830,16 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     f"Denied by policy {policy_id}: {reason}",
                     data={"policy_id": policy_id, "reason": reason, "request_id": rid},
                 )
+        elif tool_def is not None and (flags := toolscan.scan(tool_def)):
+            # SEC-004: an unreviewed definition that looks like poisoning is not callable.
+            report_flagged(deps, server, tool_def, flags)
+            event.detail["tool_findings"] = [str(f) for f in flags[:20]]
+            refuse(
+                ERR_FORBIDDEN,
+                toolscan.FLAGGED,
+                "tool definition is flagged for review "
+                f"({', '.join(sorted({f.rule for f in flags}))}); pin it after review",
+            )
 
         t0 = time.perf_counter()
         decision: Decision = await deps.pdp.decide(

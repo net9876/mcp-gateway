@@ -135,6 +135,7 @@ async def test_denied_call_audited_with_policy_id(gw: Harness, issuer: Issuer) -
     assert ev.decision == "deny" and ev.policy_id == "mcpgw.role_required"
 
 
+@pytest.mark.req("SEC-002")
 async def test_tokens_never_logged(
     gw: Harness, issuer: Issuer, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -186,6 +186,8 @@ def _probe(args: argparse.Namespace) -> int:
             print(
                 f"{r.alias}: protocol {r.protocol_version}, {len(r.tools)} tools, {r.latency_ms} ms"
             )
+            for name, found in r.findings().items():  # SEC-004
+                print(f"  review {name}: " + "; ".join(str(f) for f in found))
             if args.pins:
                 print(r.pins_yaml())
         if db_url:
@@ -198,7 +200,7 @@ def _probe(args: argparse.Namespace) -> int:
                         for note in await record(
                             session, reg.servers[r.alias], r, actor=args.actor
                         ):
-                            print(f"drift: {note}")
+                            print(f"inventory: {note}")
             finally:
                 await engine.dispose()
         return 1 if failed else 0

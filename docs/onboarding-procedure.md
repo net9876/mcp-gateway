@@ -162,6 +162,8 @@ The pipeline deploys the candidate into an isolated **sandbox** (no production n
 | **Behavioural probes** | Fuzzed tool calls with fixtures; egress monitoring | Undeclared egress; SSRF to metadata endpoints; response content containing injection payloads |
 | Protocol conformance | §8 test suite | Failed mandatory checks for declared versions/transports |
 
+**Implemented (M6g, ADR 0015):** the rule-based part of the tool definition scan. `mcpgw probe <alias>` lists the findings per tool (hidden or bidi Unicode, phrases addressed to the model, text over the length limits), and `--pins` writes them as a `# REVIEW (SEC-004)` comment next to the pin, so the reviewer of the manifest change sees them. Until a flagged tool is pinned, the gateway neither lists nor calls it (`mcpgw.tool_flagged`). The LLM-assisted scan, name shadowing against other servers' tools, and broad-schema checks are not built.
+
 Output: a **capability inventory** with a SHA-256 hash per tool/resource/prompt definition (canonical JSON of name + description + inputSchema + outputSchema + annotations), stored with the candidate version.
 
 **Exit:** no blocking findings, or findings with an accepted exception ticket. State → `In-Review` (T1–T3) or straight to `Approved-Staging` for the **T4 fast lane** **[ASSUMPTION]**.
