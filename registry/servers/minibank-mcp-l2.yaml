@@ -1,7 +1,7 @@
 # MiniBank payments MCP server, the gateway's copy (servers/minibank-mcp-l2). First internal
 # server through the full onboarding procedure (M6g, ONB-008). Runs as the internal-only
 # Container App `mcpgw-minibank-mcp-l2` in the gateway's lab environment; no access to MiniBank.
-# Evidence: docs/onboarding/evidence/minibank-mcp-l2.md
+# Evidence: docs/onboarding/evidence/minibank-mcp-l2.json
 $schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
 name: io.github.net9876/minibank-mcp-l2
 title: MiniBank payments
@@ -14,14 +14,20 @@ remotes:
 _meta:
   io.github.net9876.mcpgw/gateway:
     alias: minibank-mcp-l2
-    # sandbox: only test agents reach it until the probe, scans and review are recorded
-    # and a reviewed PR pins the tools and sets lifecycle: approved.
-    lifecycle: sandbox
+    # sandbox -> pending-approval (2026-12-13): probed from the gateway, image scanned, SBOM
+    # and evidence bundle recorded. Only test agents reach it until the owner's reviewed PR
+    # sets lifecycle: approved.
+    lifecycle: pending-approval
     tier: T2                     # reads payment records (synthetic here, customer data by profile)
     hosting: internal
     owner_team: gateway-maintainers
     data_classification: confidential
+    protocol_versions: ["2025-11-25"]   # detected by mcpgw probe in the lab, 2026-12-13
     egress_hosts: [mcpgw-minibank-mcp-l2]
     private_network: true        # reached inside the Container Apps environment
     destructive_tools: []
     test_agents: [agent-sample-lab]
+    # Approved tool definitions (LIFE-002); from `mcpgw probe minibank-mcp-l2 --pins` run in
+    # the lab gateway, 2026-12-13. Evidence: docs/onboarding/evidence/minibank-mcp-l2.json
+    pinned_tools:
+      get_payment: 94e29e406433cf7eca348b4ed71d7689bb20bb5a7c7e5fe0958dae0e0c1b59c9

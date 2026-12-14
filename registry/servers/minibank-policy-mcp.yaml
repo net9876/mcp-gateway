@@ -2,7 +2,7 @@
 # Second internal server through the full onboarding procedure (M6g, ONB-008). Runs as the
 # internal-only Container App `mcpgw-minibank-policy-mcp` in the gateway's lab environment and reads
 # the synthetic policy library in its image, not MiniBank's storage.
-# Evidence: docs/onboarding/evidence/minibank-policy-mcp.md
+# Evidence: docs/onboarding/evidence/minibank-policy-mcp.json
 $schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
 name: io.github.net9876/minibank-policy-mcp
 title: MiniBank hold policies
@@ -15,12 +15,16 @@ remotes:
 _meta:
   io.github.net9876.mcpgw/gateway:
     alias: minibank-policy-mcp
-    lifecycle: sandbox           # see minibank-mcp-l2.yaml
+    lifecycle: pending-approval  # 2026-12-13; see minibank-mcp-l2.yaml
     tier: T3                     # internal, non-customer reference documents
     hosting: internal
     owner_team: gateway-maintainers
     data_classification: internal
+    protocol_versions: ["2025-11-25"]   # detected by mcpgw probe in the lab, 2026-12-13
     egress_hosts: [mcpgw-minibank-policy-mcp]
     private_network: true
     destructive_tools: []
     test_agents: [agent-sample-lab]
+    # From `mcpgw probe minibank-policy-mcp --pins` in the lab gateway, 2026-12-13.
+    pinned_tools:
+      get_hold_policy: 68d448bda547d3406846b189737a8879412cccd087a8c51cb629239b2c7d2b2f
