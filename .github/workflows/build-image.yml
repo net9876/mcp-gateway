@@ -71,6 +71,19 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - name: SBOM (CycloneDX, SEC-009)
+        if: env.IMAGE == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mcpgw:ci
+          scan-type: image
+          format: cyclonedx
+          output: sbom-mcpgw.cdx.json
+      - if: env.IMAGE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-mcpgw
+          path: sbom-mcpgw.cdx.json
 
   stdio-host:
     # PROTO-006: stdio host with the pinned server-everything fixture.
@@ -110,6 +123,19 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - name: SBOM (CycloneDX, SEC-009)
+        if: env.IMAGE == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mcpgw-stdio-everything:ci
+          scan-type: image
+          format: cyclonedx
+          output: sbom-mcpgw-stdio-everything.cdx.json
+      - if: env.IMAGE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-mcpgw-stdio-everything
+          path: sbom-mcpgw-stdio-everything.cdx.json
 
   everything:
     # NFR-PERF-001: server-everything fixture with the package baked in (no npx at start).
@@ -150,3 +176,16 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      - name: SBOM (CycloneDX, SEC-009)
+        if: env.IMAGE == 'true'
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: mcpgw-everything:ci
+          scan-type: image
+          format: cyclonedx
+          output: sbom-mcpgw-everything.cdx.json
+      - if: env.IMAGE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-mcpgw-everything
+          path: sbom-mcpgw-everything.cdx.json

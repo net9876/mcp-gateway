@@ -119,6 +119,7 @@ async def test_modern_client_gets_no_session(gw: Harness, issuer: Issuer) -> Non
 
 
 @pytest.mark.req("PROTO-003")
+@pytest.mark.req("SEC-007")  # bound to the agent and endpoint that opened it
 async def test_session_rules(gw: Harness, issuer: Issuer) -> None:
     token = issuer.token()
     sid = await open_session(gw, token)

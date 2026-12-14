@@ -15,7 +15,7 @@ import mcp_types as types
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mcpgw.dataplane import pins
+from mcpgw.dataplane import pins, toolscan
 from mcpgw.dataplane.upstream import MAX_LIST_PAGES, UpstreamPool
 from mcpgw.registry.static import UpstreamServer
 from mcpgw.store import models as m
@@ -34,9 +34,21 @@ class ProbeResult:
     def hashes(self) -> dict[str, str]:
         return {t.name: pins.definition_hash(t) for t in sorted(self.tools, key=lambda t: t.name)}
 
+    def findings(self) -> dict[str, tuple[toolscan.ToolFinding, ...]]:
+        """SEC-004: tools whose definitions need a reviewer's attention before pinning."""
+        out = {t.name: toolscan.scan(t) for t in self.tools}
+        return {name: found for name, found in sorted(out.items()) if found}
+
     def pins_yaml(self) -> str:
+        """The ``pinned_tools`` block; a flagged tool carries its findings as a comment,
+        so the reviewer of the manifest change sees them next to the pin."""
+        flagged = self.findings()
         lines = ["    pinned_tools:"]
-        lines += [f"      {name}: {digest}" for name, digest in self.hashes().items()]
+        for name, digest in self.hashes().items():
+            note = ""
+            if name in flagged:
+                note = "  # REVIEW (SEC-004): " + "; ".join(str(f) for f in flagged[name])
+            lines.append(f"      {name}: {digest}{note}")
         return "\n".join(lines)
 
 
@@ -106,6 +118,20 @@ async def record(
                 {"status": new_status, "definition_hash": digest},
             )
             notes.append(f"{server.alias}.{tool.name}: {new_status}")
+        flags = toolscan.scan(tool)
+        if flags and old_hash != digest:  # SEC-004: once per new definition
+            audit(
+                session,
+                actor,
+                "tool.flagged",
+                f"{server.alias}.{tool.name}",
+                None,
+                {"definition_hash": digest, "findings": [str(f) for f in flags]},
+            )
+            notes.append(
+                f"{server.alias}.{tool.name}: flagged for review "
+                f"({', '.join(sorted({f.rule for f in flags}))})"
+            )
     for name, t in existing.items():
         if name not in live and t.status != "removed":
             audit(
