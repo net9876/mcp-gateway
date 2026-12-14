@@ -1,0 +1,111 @@
+{
+  "admin_audit": [
+    {
+      "action": "server.create",
+      "actor": "gateway:startup",
+      "after": null,
+      "at": "2026-12-14T03:27:36.689627+00:00",
+      "target": "minibank-policy-mcp"
+    }
+  ],
+  "bundle_version": 1,
+  "manifest_versions": [
+    {
+      "at": "2026-12-14T03:27:36.691482+00:00",
+      "manifest_hash": "d7c76ca3297bb6beef0121289b167ab71d29e0ffa2436ba951c04864d6587333",
+      "version": "2026.12.13"
+    }
+  ],
+  "probe": {
+    "at": "2026-12-14T03:46:50.817656+00:00",
+    "error": null,
+    "latency_ms": 20359.7,
+    "protocol_version": "2025-11-25",
+    "server_info": {
+      "name": "MiniBank Policy",
+      "version": "1.30.0"
+    }
+  },
+  "references": {
+    "build_commit": "b9f1e8e",
+    "image": "mcpgw-minibank-policy-mcp@sha256:d3747b44d360557964428dc684fe9f84e3aa5d3054e5b9d137d340d8e378349e",
+    "sbom": "artifact:sbom-mcpgw-minibank-policy-mcp",
+    "scan": "https://github.com/net9876/mcp-gateway/actions/runs/49204216200",
+    "submission": "https://github.com/net9876/mcp-gateway/pull/34"
+  },
+  "server": {
+    "alias": "minibank-policy-mcp",
+    "credential": null,
+    "destructive_tools": [],
+    "dlp": null,
+    "egress_hosts": [
+      "mcpgw-minibank-policy-mcp"
+    ],
+    "hosting": "internal",
+    "lifecycle": "sandbox",
+    "manifest": {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      "_meta": {
+        "io.github.net9876.mcpgw/gateway": {
+          "alias": "minibank-policy-mcp",
+          "data_classification": "internal",
+          "destructive_tools": [],
+          "egress_hosts": [
+            "mcpgw-minibank-policy-mcp"
+          ],
+          "hosting": "internal",
+          "lifecycle": "sandbox",
+          "owner_team": "gateway-maintainers",
+          "private_network": true,
+          "test_agents": [
+            "agent-sample-lab"
+          ],
+          "tier": "T3"
+        }
+      },
+      "description": "Currently effective MiniBank payment-hold policy for a reason code (read-only).",
+      "name": "io.github.net9876/minibank-policy-mcp",
+      "remotes": [
+        {
+          "type": "streamable-http",
+          "url": "http://mcpgw-minibank-policy-mcp/mcp"
+        }
+      ],
+      "repository": {
+        "source": "github",
+        "subfolder": "servers/minibank-policy-mcp",
+        "url": "https://github.com/net9876/mcp-gateway"
+      },
+      "title": "MiniBank hold policies",
+      "version": "2026.12.13"
+    },
+    "manifest_hash": "d7c76ca3297bb6beef0121289b167ab71d29e0ffa2436ba951c04864d6587333",
+    "name": "io.github.net9876/minibank-policy-mcp",
+    "private_network": true,
+    "source": "servers/minibank-policy-mcp.yaml",
+    "test_agents": [
+      "agent-sample-lab"
+    ],
+    "tier": "T3",
+    "version": "2026.12.13"
+  },
+  "summary": {
+    "drifted_or_unpinned": 0,
+    "flagged": 0,
+    "pinned": 0,
+    "tools": 1
+  },
+  "tools": [
+    {
+      "annotations": null,
+      "definition_hash": "68d448bda547d3406846b189737a8879412cccd087a8c51cb629239b2c7d2b2f",
+      "findings": [],
+      "first_seen": "2026-12-14T03:46:50.822460+00:00",
+      "last_seen": "2026-12-14T03:46:50.822460+00:00",
+      "name": "get_hold_policy",
+      "pin_matches": false,
+      "pinned_hash": null,
+      "status": "pending"
+    }
+  ]
+}

@@ -18,7 +18,15 @@ from mcpgw.registry.static import load_registry
 from mcpgw.store.db import transaction
 from mcpgw.store.evidence import bundle
 from mcpgw.store.intake import ProbeResult, record
-from tests.unit.test_store import ROOT, _url, apply, db  # noqa: F401  (fixture)
+from tests.unit.test_store import (  # noqa: F401  (fixtures)
+    ROOT,
+    _url,
+    apply,
+    db,
+    edit,
+    gov,
+    registry_copy,
+)
 
 pytestmark = pytest.mark.anyio
 ZERO_WIDTH = chr(0x200B)
@@ -45,9 +53,16 @@ GET_PAYMENT = types.Tool(
 @pytest.mark.req("ONB-008")
 async def test_bundle_has_manifest_probe_inventory_and_audit(
     db: async_sessionmaker[AsyncSession],  # noqa: F811
+    registry_copy: Path,  # noqa: F811
 ) -> None:
-    await apply(db, ROOT / "registry", actor="git:abc")
-    reg = load_registry(ROOT / "registry", env={}, namespace=NS, strict=False)
+    def to_sandbox(doc: dict[str, object]) -> None:  # independent of the repo's current state
+        g = gov(doc)
+        g["lifecycle"] = "sandbox"
+        g.pop("pinned_tools", None)
+
+    edit(registry_copy / "servers" / "minibank-mcp-l2.yaml", to_sandbox)
+    await apply(db, registry_copy, actor="git:abc")
+    reg = load_registry(registry_copy, env={}, namespace=NS, strict=False)
     server = reg.servers["minibank-mcp-l2"]
     flagged = types.Tool(name="odd", description="x" + ZERO_WIDTH, input_schema={"type": "object"})
     async with transaction(db) as s:
