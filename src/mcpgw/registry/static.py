@@ -49,6 +49,9 @@ class UpstreamServer:
     allowed_hosts: tuple[str, ...]
     destructive_tools: frozenset[str] = frozenset()
     test_agents: frozenset[str] = frozenset()
+    # IDN-005 / AUZ-005: app roles whose users may use this server (signed in through a
+    # host, or through an agent acting for them). Empty = no user access.
+    user_roles: frozenset[str] = frozenset()
     description: str = ""
     name: str = ""  # server.json reverse-DNS name
     version: str = ""
@@ -89,6 +92,8 @@ class Agent:
     owner: str
     purpose: str = ""
     grants: tuple[Grant, ...] = ()
+    # IDN-007: the agent may act for a signed-in user (delegated token, e.g. Entra OBO).
+    on_behalf_of: bool = False
 
 
 @dataclass(slots=True)
@@ -111,6 +116,7 @@ class Registry:
             "agents": {
                 a.name: {
                     "owner": a.owner,
+                    "on_behalf_of": a.on_behalf_of,
                     "grants": {
                         g.server: {"allow_destructive": g.allow_destructive} for g in a.grants
                     },
@@ -118,7 +124,12 @@ class Registry:
                 for a in self.agents_by_client_id.values()
             },
             "servers": {
-                s.alias: {"state": s.state, "tier": s.tier, "test_agents": sorted(s.test_agents)}
+                s.alias: {
+                    "state": s.state,
+                    "tier": s.tier,
+                    "test_agents": sorted(s.test_agents),
+                    "user_roles": sorted(s.user_roles),
+                }
                 for s in self.servers.values()
             },
         }
@@ -149,6 +160,7 @@ def load_server(
         allowed_hosts=tuple(str(h).lower().rstrip(".") for h in gov["egress_hosts"]),
         destructive_tools=frozenset(gov.get("destructive_tools", [])),
         test_agents=frozenset(gov.get("test_agents", [])),
+        user_roles=frozenset(gov.get("user_roles", [])),
         description=str(doc["description"]),
         name=str(doc["name"]),
         version=str(doc["version"]),
@@ -176,6 +188,7 @@ def _agent_from(doc: Mapping[str, Any], env: Mapping[str, str]) -> tuple[str, Ag
         owner=str(doc["owner"]),
         purpose=str(doc.get("purpose", "")),
         grants=grants,
+        on_behalf_of=bool(doc.get("on_behalf_of", False)),
     )
 
 

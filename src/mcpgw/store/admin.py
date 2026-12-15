@@ -1,4 +1,4 @@
-"""Kill switch (LIFE-003): suspend and reinstate servers, tools and agents.
+"""Kill switch (LIFE-003): suspend and reinstate servers, tools, agents and users.
 
 Every action is audited with before/after state (AUD-002) and bumps the registry
 generation, so all replicas pick it up on their next refresh.
@@ -6,6 +6,7 @@ generation, so all replicas pick it up on their next refresh.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -14,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from mcpgw.store import models as m
 from mcpgw.store.apply import audit, bump_generation
 
-KINDS = ("server", "tool", "agent")
+_OID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+KINDS = ("server", "tool", "agent", "user")
 
 
 class AdminError(ValueError):
@@ -41,6 +43,12 @@ def view(s: m.Suspension) -> dict[str, Any]:
 async def _check_target(session: AsyncSession, kind: str, target: str) -> None:
     if kind not in KINDS:
         raise AdminError(f"kind must be one of {', '.join(KINDS)}")
+    if kind == "user":
+        # Users are not in the registry; the target is the Entra object ID (oid) of the
+        # user, as audited in user_id.
+        if not _OID.fullmatch(target):
+            raise AdminError("user target must be the user's Entra object ID (a GUID)")
+        return
     if kind == "agent":
         found = await session.scalar(select(m.Agent.id).where(m.Agent.name == target))
     else:

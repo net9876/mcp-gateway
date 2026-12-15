@@ -206,6 +206,17 @@ Redis is not part of M6: the lab keeps PostgreSQL (owner decision 2026-12-12). T
 
 Acceptance: requirements §11 criteria 2, 3, 4, 7 and 10; an evidence bundle per onboarded server (ONB-008). A feature counts as done when its tests pass, not when it is described here.
 
+### M7: Users and agents acting for users (R2 slice, owner decision 2026-12-15)
+
+The last milestone of this gateway (ADR 0016). One PR:
+
+- **Users through a host.** Delegated Entra tokens (`scp` = the gateway's user scope) from pre-registered host apps (`MCPGW_USER_CLIENT_IDS`). Users hold `Mcp.Tools.Read`/`Invoke` plus user access roles; a server opens to users through `user_roles` in its manifest. Protected resource metadata advertises the scope (`scopes_supported`).
+- **Agents acting for users.** A registered agent with `on_behalf_of: true` presents a delegated token it obtained with the Entra on-behalf-of flow. Policy requires the agent's grant **and** the user's access (intersection, AUZ-005); destructive tools stay agent-only. Audit carries `agent_id`, `agent_name` and `user_id`.
+- Kill switch for users (`mcpgw suspend user <oid>`); admin API refuses user principals (IDN-012).
+- Entra (Terraform): user scope, `Mcp.Users.Lab`, public host app `mcpgw-lab-host`, delegating agent `agent-delegate-lab` with its own API, pre-authorizations, the deployer as lab user. `examples/user_client.py` signs in with the device code flow and runs both paths.
+
+Requirements: IDN-001 (scopes), IDN-004 (pre-registered host), IDN-005, IDN-007, AUZ-002, AUZ-005, AUD-001, LIFE-003. Not in M7: OBO toward upstreams (no upstream needs user identity yet), step-up and approval flows for users, `acr`/`amr` policies, a facade for hosts that need DCR or CIMD.
+
 ## 5. Baseline policy for M1 (OPA)
 
 Input document (keep it stable; it is the PEP/PDP contract):
@@ -271,4 +282,4 @@ Not in R1: APIM (DEC-01), Application Gateway / Front Door, Azure Firewall, Even
 
 ## 9. Out of scope for this brief
 
-Admin web portal (Q-09), bulk onboarding and auto-discovery (R2), interactive user OAuth / OBO (after M6), full MRTR ↔ server-initiated translation (R2), AWS (R3), LLM traffic (Q-07).
+Admin web portal (Q-09), bulk onboarding and auto-discovery (R2), OBO toward upstreams and per-user upstream OAuth (M7 covers users and delegation toward the gateway), full MRTR ↔ server-initiated translation (R2), AWS (R3), LLM traffic (Q-07).

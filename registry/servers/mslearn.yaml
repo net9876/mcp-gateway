@@ -16,6 +16,7 @@ _meta:
     alias: mslearn
     lifecycle: approved
     tier: T3                     # T4 read-only docs, +1 third-party modifier (onboarding 9a)
+    user_roles: [Mcp.Users.Lab]  # R2: users holding this app role (ADR 0016)
     hosting: third-party-remote
     owner_team: gateway-maintainers
     data_classification: public

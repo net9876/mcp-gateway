@@ -38,6 +38,18 @@ class Settings(BaseSettings):
     )
     jwks_cache_seconds: int = 3600
     clock_skew_seconds: int = 60
+    # --- Users (R2: IDN-005, IDN-007; ADR 0016) ----------------------------------------
+    user_scope: str = Field(
+        default="Mcp.Access",
+        description="Delegated scope a user token must carry (`scp`). Advertised in the "
+        "protected resource metadata as <application ID URI>/<scope>.",
+    )
+    user_client_ids: list[str] = Field(
+        default_factory=list,
+        description="Pre-registered MCP host applications users sign in through (IDN-004). "
+        "Delegated tokens from any other client are rejected unless the client is a "
+        "registered agent allowed to act for users.",
+    )
 
     # --- Public surface ---------------------------------------------------------------
     resource_url: str = Field(
@@ -163,6 +175,12 @@ class Settings(BaseSettings):
     @cached_property
     def effective_jwks_url(self) -> str:
         return self.jwks_url or f"{self.authority_host}/{self.tenant_id}/discovery/v2.0/keys"
+
+    @cached_property
+    def scopes_supported(self) -> list[str]:
+        """Scopes a host requests for a user (RFC 9728 `scopes_supported`)."""
+        uris = [a for a in self.audience if "://" in a]
+        return [f"{uris[0].rstrip('/')}/{self.user_scope}"] if uris and self.user_scope else []
 
     @cached_property
     def authorization_server(self) -> str:

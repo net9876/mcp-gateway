@@ -73,6 +73,7 @@ def _server_row(s: UpstreamServer, doc: Mapping[str, Any], source: str) -> dict[
         "credential": s.credential,
         "upstream_headers": s.headers,
         "dlp": s.dlp,
+        "user_roles": sorted(s.user_roles) or None,
         "source": source,
     }
 
@@ -99,6 +100,7 @@ def _server_state(row: m.Server) -> dict[str, Any]:
         "credential": row.credential,
         "upstream_headers": row.upstream_headers,
         "dlp": row.dlp,
+        "user_roles": row.user_roles,
         "endpoints": [[e.transport, e.url] for e in row.endpoints],
     }
 
@@ -109,6 +111,7 @@ def _agent_state(row: m.Agent) -> dict[str, Any]:
         "purpose": row.purpose,
         "client_id": row.client_id,
         "client_id_env": row.client_id_env,
+        "on_behalf_of": row.on_behalf_of,
         "grants": {g.server_alias: {"allow_destructive": g.allow_destructive} for g in row.grants},
     }
 
@@ -242,6 +245,7 @@ async def _apply_agents(session: AsyncSession, root: Path, actor: str, result: A
             "purpose": str(doc.get("purpose", "")),
             "client_id": doc.get("client_id"),
             "client_id_env": doc.get("client_id_env"),
+            "on_behalf_of": bool(doc.get("on_behalf_of", False)),
             "grants": {k: {"allow_destructive": v} for k, v in sorted(grants.items())},
         }
         row = rows.get(name)
@@ -255,6 +259,7 @@ async def _apply_agents(session: AsyncSession, root: Path, actor: str, result: A
         row.purpose = want["purpose"]
         row.client_id = want["client_id"]
         row.client_id_env = want["client_id_env"]
+        row.on_behalf_of = want["on_behalf_of"]
         if before is None or before["grants"] != want["grants"]:
             if before is not None:
                 row.grants.clear()

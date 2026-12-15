@@ -1,5 +1,8 @@
 # Entra objects for the gateway (DEC-06): the gateway resource app with app roles, and
 # one app registration + service principal per agent, with app-role assignments.
+# R2 (ADR 0016): a delegated user scope on the gateway, user access roles, an optional
+# public host app users sign in through, user role assignments, and an API on agents that
+# act for users.
 # Agent credentials are NOT created here (they would land in state); see
 # scripts/new-agent-secret.ps1 for the lab and certificates for anything else.
 
@@ -17,16 +20,38 @@ terraform {
 }
 
 locals {
-  app_roles = {
-    "Mcp.Tools.Read"   = "List tools the agent is granted"
-    "Mcp.Tools.Invoke" = "List and call tools the agent is granted"
-    "Mcp.Admin"        = "Administer the gateway (control plane)"
-  }
+  # name => { description, member types }. Read/Invoke are held by agents and users;
+  # user access roles only by users; Mcp.Admin only by agents (IDN-012).
+  app_roles = merge(
+    {
+      "Mcp.Tools.Read"   = { description = "List tools the caller is granted", members = ["Application", "User"] }
+      "Mcp.Tools.Invoke" = { description = "List and call tools the caller is granted", members = ["Application", "User"] }
+      "Mcp.Admin"        = { description = "Administer the gateway (control plane)", members = ["Application"] }
+    },
+    { for k, d in var.user_access_roles : k => { description = d, members = ["User"] } },
+  )
   assignments = merge([
     for agent, cfg in var.agents : {
       for role in cfg.roles : "${agent}/${role}" => { agent = agent, role = role }
     }
   ]...)
+  user_assignments = merge([
+    for label, u in var.users : {
+      for role in u.roles : "${label}/${role}" => { object_id = u.object_id, role = role }
+    }
+  ]...)
+  delegating_agents = { for k, a in var.agents : k => a if a.on_behalf_of }
+  # Applications that may obtain the gateway's user scope without a consent prompt.
+  gateway_preauthorized = merge(
+    var.host_app_name == null ? {} : { host = azuread_application.host[0].client_id },
+    { for k, _ in local.delegating_agents : "agent:${k}" => azuread_application.agent[k].client_id },
+  )
+}
+
+resource "random_uuid" "user_scope" {}
+
+resource "random_uuid" "agent_scope" {
+  for_each = local.delegating_agents
 }
 
 resource "random_uuid" "role" {
@@ -41,6 +66,18 @@ resource "azuread_application" "gateway" {
 
   api {
     requested_access_token_version = 2
+
+    # IDN-005: the delegated scope users (through a host) and agents acting for them hold.
+    oauth2_permission_scope {
+      id                         = random_uuid.user_scope.result
+      value                      = var.user_scope
+      type                       = "User"
+      enabled                    = true
+      admin_consent_display_name = "Use the MCP gateway"
+      admin_consent_description  = "Call MCP tools through the gateway as the signed-in user, within the user's and the client's permissions."
+      user_consent_display_name  = "Use the MCP gateway"
+      user_consent_description   = "Call MCP tools through the gateway as you."
+    }
   }
 
   lifecycle {
@@ -52,8 +89,8 @@ resource "azuread_application" "gateway" {
   dynamic "app_role" {
     for_each = local.app_roles
     content {
-      allowed_member_types = ["Application"]
-      description          = app_role.value
+      allowed_member_types = app_role.value.members
+      description          = app_role.value.description
       display_name         = app_role.key
       id                   = random_uuid.role[app_role.key].result
       value                = app_role.key
@@ -80,6 +117,46 @@ resource "azuread_application" "agent" {
   sign_in_audience = "AzureADMyOrg"
   owners           = var.owner_object_ids
   notes            = "MCP Gateway agent. Owner: ${each.value.owner}. ${each.value.purpose}"
+
+  # IDN-007: an agent that acts for users exposes its own API; the user's token for it is
+  # what the agent exchanges (on-behalf-of) for a gateway token.
+  dynamic "api" {
+    for_each = each.value.on_behalf_of ? [1] : []
+    content {
+      requested_access_token_version = 2
+      oauth2_permission_scope {
+        id                         = random_uuid.agent_scope[each.key].result
+        value                      = "access_as_user"
+        type                       = "User"
+        enabled                    = true
+        admin_consent_display_name = "Let ${each.key} act for the user"
+        admin_consent_description  = "Allows ${each.key} to call the MCP gateway for the signed-in user."
+        user_consent_display_name  = "Let ${each.key} act for you"
+        user_consent_description   = "Allows ${each.key} to call the MCP gateway for you."
+      }
+    }
+  }
+
+  dynamic "required_resource_access" {
+    for_each = each.value.on_behalf_of ? [1] : []
+    content {
+      resource_app_id = azuread_application.gateway.client_id
+      resource_access {
+        id   = random_uuid.user_scope.result
+        type = "Scope"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [identifier_uris] # azuread_application_identifier_uri.agent
+  }
+}
+
+resource "azuread_application_identifier_uri" "agent" {
+  for_each       = local.delegating_agents
+  application_id = azuread_application.agent[each.key].id
+  identifier_uri = "api://${azuread_application.agent[each.key].client_id}"
 }
 
 resource "azuread_service_principal" "agent" {
@@ -92,6 +169,76 @@ resource "azuread_app_role_assignment" "agent" {
   for_each            = local.assignments
   app_role_id         = random_uuid.role[each.value.role].result
   principal_object_id = azuread_service_principal.agent[each.value.agent].object_id
+  resource_object_id  = azuread_service_principal.gateway.object_id
+
+  depends_on = [azuread_application.gateway]
+}
+
+# --- Users (R2: IDN-005, IDN-007; ADR 0016) ----------------------------------------------
+
+# Public client (no secret) users sign in through: device code for the example host, and
+# a localhost redirect for desktop MCP hosts configured with this client ID (IDN-004:
+# pre-registered client; Entra has no DCR or CIMD).
+resource "azuread_application" "host" {
+  count                          = var.host_app_name == null ? 0 : 1
+  display_name                   = var.host_app_name
+  sign_in_audience               = "AzureADMyOrg"
+  owners                         = var.owner_object_ids
+  fallback_public_client_enabled = true
+  notes                          = "MCP host users sign in through (public client). Managed by Terraform."
+
+  public_client {
+    redirect_uris = ["http://localhost"]
+  }
+
+  required_resource_access {
+    resource_app_id = azuread_application.gateway.client_id
+    resource_access {
+      id   = random_uuid.user_scope.result
+      type = "Scope"
+    }
+  }
+
+  dynamic "required_resource_access" {
+    for_each = local.delegating_agents
+    content {
+      resource_app_id = azuread_application.agent[required_resource_access.key].client_id
+      resource_access {
+        id   = random_uuid.agent_scope[required_resource_access.key].result
+        type = "Scope"
+      }
+    }
+  }
+}
+
+resource "azuread_service_principal" "host" {
+  count     = var.host_app_name == null ? 0 : 1
+  client_id = azuread_application.host[0].client_id
+  owners    = var.owner_object_ids
+}
+
+# Pre-authorization: no consent prompt for the gateway's user scope (host, delegating
+# agents) or for a delegating agent's API (host).
+resource "azuread_application_pre_authorized" "gateway" {
+  for_each             = local.gateway_preauthorized
+  application_id       = azuread_application.gateway.id
+  authorized_client_id = each.value
+  permission_ids       = [random_uuid.user_scope.result]
+}
+
+resource "azuread_application_pre_authorized" "agent" {
+  for_each             = var.host_app_name == null ? {} : local.delegating_agents
+  application_id       = azuread_application.agent[each.key].id
+  authorized_client_id = azuread_application.host[0].client_id
+  permission_ids       = [random_uuid.agent_scope[each.key].result]
+}
+
+# The gateway service principal requires assignment, so only users given a role here can
+# get a token for it at all.
+resource "azuread_app_role_assignment" "user" {
+  for_each            = local.user_assignments
+  app_role_id         = random_uuid.role[each.value.role].result
+  principal_object_id = each.value.object_id
   resource_object_id  = azuread_service_principal.gateway.object_id
 
   depends_on = [azuread_application.gateway]

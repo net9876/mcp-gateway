@@ -57,6 +57,7 @@ async def load_registry_from_db(
             credential=dict(row.credential) if row.credential is not None else None,
             headers=dict(row.upstream_headers) if row.upstream_headers is not None else None,
             dlp=dict(row.dlp) if row.dlp is not None else None,
+            user_roles=frozenset(row.user_roles or ()),
         )
     agents = await session.scalars(
         select(m.Agent).options(selectinload(m.Agent.grants)).order_by(m.Agent.name)
@@ -71,5 +72,6 @@ async def load_registry_from_db(
             owner=a.owner,
             purpose=a.purpose,
             grants=tuple(Grant(g.server_alias, g.allow_destructive) for g in a.grants),
+            on_behalf_of=a.on_behalf_of,
         )
     return reg

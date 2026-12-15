@@ -296,14 +296,18 @@ def _policy_input(
     destructive: bool,
     request_id: str,
 ) -> dict[str, Any]:
+    who: dict[str, Any] = {
+        "type": principal.kind,
+        "id": principal.subject,
+        "client_id": principal.client_id,
+        "roles": list(principal.roles),
+    }
+    if principal.agent is not None:
+        who["owner"] = principal.agent.owner
+    if principal.user_id is not None:
+        who["user"] = {"id": principal.user_id}  # IDN-007: actor (agent) and subject (user)
     return {
-        "principal": {
-            "type": "agent",
-            "id": principal.agent.name,
-            "client_id": principal.client_id,
-            "roles": list(principal.roles),
-            "owner": principal.agent.owner,
-        },
+        "principal": who,
         "action": action,
         "resource": {
             "server": server.alias,
@@ -355,7 +359,12 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 )
             )
             raise MCPError(ERR_UNAUTHENTICATED, "Unauthenticated")
-        if deps.registry().suspended("agent", principal.agent.name):
+        reg = deps.registry()
+        suspended = (
+            principal.agent is not None and reg.suspended("agent", principal.agent.name)
+        ) or (principal.user_id is not None and reg.suspended("user", principal.user_id))
+        if suspended:
+            what = "agent" if principal.kind == "agent" else "caller"
             _mark("deny", "forbidden")
             deps.audit.emit(
                 AuditEvent(
@@ -364,15 +373,16 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     request_id=_request_id(ctx),
                     trace_id=_trace_id(ctx),
                     agent_id=principal.client_id,
-                    agent_name=principal.agent.name,
+                    agent_name=principal.agent_name,
+                    user_id=principal.user_id,
                     policy_id=SUSPENDED,
                     error_code="forbidden",
                 )
             )
             raise MCPError(
                 ERR_FORBIDDEN,
-                f"Denied by policy {SUSPENDED}: agent is suspended",
-                data={"policy_id": SUSPENDED, "reason": "agent is suspended"},
+                f"Denied by policy {SUSPENDED}: {what} is suspended",
+                data={"policy_id": SUSPENDED, "reason": f"{what} is suspended"},
             )
         # POL-005: every request of an agent (listing included) shares one bucket.
         agent_rate = deps.limits.agent_rate
@@ -380,7 +390,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             method,
             ctx,
             principal,
-            [Scope("agent", ("agent", principal.agent.name), (agent_rate,) if agent_rate else ())],
+            [Scope("agent", ("agent", principal.subject), (agent_rate,) if agent_rate else ())],
             server=None,
             tool=None,
         )
@@ -461,7 +471,8 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 request_id=_request_id(ctx),
                 trace_id=_trace_id(ctx),
                 agent_id=principal.client_id,
-                agent_name=principal.agent.name,
+                agent_name=principal.agent_name,
+                user_id=principal.user_id,
                 server=server,
                 tool=tool,
             )
@@ -664,7 +675,8 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 request_id=rid,
                 trace_id=_trace_id(ctx),
                 agent_id=principal.client_id,
-                agent_name=principal.agent.name,
+                agent_name=principal.agent_name,
+                user_id=principal.user_id,
                 policy_id=",".join(denied_by) if denied_by else "mcpgw.grant_allows",
                 upstream_status="error" if upstream_errors else "ok",
                 latency_ms=round((time.perf_counter() - started) * 1000, 1),
@@ -712,7 +724,8 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             request_id=rid,
             trace_id=_trace_id(ctx),
             agent_id=principal.client_id,
-            agent_name=principal.agent.name,
+            agent_name=principal.agent_name,
+            user_id=principal.user_id,
             server=alias or None,
             tool=upstream_tool or exposed,
             argument_hash=argument_hash(params.arguments),
@@ -876,7 +889,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         # POL-005 / POL-010 / POL-011: admission runs only after an allow, so a denied call
         # never uses up quota; all scopes are checked and debited together.
         destructive = _is_destructive(server, tool_def, upstream_tool)
-        agent = principal.agent.name
+        agent = principal.subject
         lim = deps.limits
         scopes = [
             Scope(

@@ -15,6 +15,7 @@ from typing import Any
 
 import anyio
 import httpx2
+from mcp.server.auth.routes import create_protected_resource_routes
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
@@ -280,6 +281,8 @@ def create_app(
         resource_url=settings.resource_url,
         leeway_seconds=settings.clock_skew_seconds,
         on_failure=_record_failure,
+        user_scope=settings.user_scope,
+        user_client_ids=settings.user_client_ids,
     )
     # ADR 0011: counters shared by all replicas; the memory store refuses to run on several.
     admission = admission_store or admission_store_from(
@@ -400,6 +403,15 @@ def create_app(
             )
         )
     if serve_mcp:
+        if settings.scopes_supported:
+            # RFC 9728 scopes_supported: what a host requests for a user (IDN-001, ADR 0016).
+            # The SDK only advertises required_scopes, which it would also demand of every
+            # token, agents' app-only tokens included; this route answers first instead.
+            routes += create_protected_resource_routes(
+                resource_url=AnyHttpUrl(settings.resource_url),
+                authorization_servers=[AnyHttpUrl(settings.authorization_server)],
+                scopes_supported=settings.scopes_supported,
+            )
         routes.append(Mount("/", app=mcp_app))
 
     @asynccontextmanager

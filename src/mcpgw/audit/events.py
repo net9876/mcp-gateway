@@ -43,6 +43,9 @@ class AuditEvent:
     trace_id: str | None = None
     agent_id: str | None = None  # Entra azp / appid of the calling application
     agent_name: str | None = None
+    # IDN-007: the signed-in user (Entra oid) when a user calls, directly or through an
+    # agent acting for them. Absent for agents acting as themselves.
+    user_id: str | None = None
     server: str | None = None
     tool: str | None = None
     argument_hash: str | None = None

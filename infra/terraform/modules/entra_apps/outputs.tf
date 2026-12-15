@@ -14,3 +14,18 @@ output "gateway_scope" {
 output "agent_client_ids" {
   value = { for k, a in azuread_application.agent : k => a.client_id }
 }
+
+output "user_scope" {
+  description = "Scope a host requests for a user (and an agent with on-behalf-of)."
+  value       = "${azuread_application_identifier_uri.gateway.identifier_uri}/${var.user_scope}"
+}
+
+output "host_client_id" {
+  description = "Client ID of the public host app users sign in through; null without one."
+  value       = var.host_app_name == null ? null : azuread_application.host[0].client_id
+}
+
+output "agent_user_scopes" {
+  description = "Agent name => scope a host requests to hand the agent a user token."
+  value       = { for k, u in azuread_application_identifier_uri.agent : k => "${u.identifier_uri}/access_as_user" }
+}

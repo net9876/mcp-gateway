@@ -39,6 +39,11 @@ AUDIENCE = "api://mcpgw-test"
 GATEWAY_URL = "http://gateway.test/mcp"
 SAMPLE_CLIENT_ID = "client-sample"
 NOACCESS_CLIENT_ID = "client-noaccess"
+DELEGATE_CLIENT_ID = "client-delegate"  # agent allowed to act for users (IDN-007)
+HOST_CLIENT_ID = "client-host"  # pre-registered MCP host users sign in through
+USER_OID = "11111111-2222-3333-4444-555555555555"  # gitleaks:allow - synthetic user
+USER_SCOPE = "Mcp.Access"
+USER_ROLES = ("Mcp.Tools.Invoke", "Mcp.Users.Lab")
 KID = "test-key-1"
 
 
@@ -73,7 +78,10 @@ class Issuer:
         nbf_in: int = 0,
         kid: str | None = None,
         key: rsa.RSAPrivateKey | None = None,
+        scp: str | None = None,
+        user_oid: str | None = None,
     ) -> str:
+        """App-only token by default; with ``scp`` a delegated (user) token for ``user_oid``."""
         now = int(time.time())
         claims: dict[str, Any] = {
             "iss": iss,
@@ -88,6 +96,10 @@ class Issuer:
             "exp": now + exp_in,
             "ver": "2.0",
         }
+        if scp is not None:
+            claims["scp"] = scp
+            claims["oid"] = user_oid or USER_OID
+            claims["sub"] = f"pairwise-{claims['oid']}"
         return jwt.encode(
             claims, key or self.key, algorithm="RS256", headers={"kid": kid or self.kid}
         )
@@ -121,20 +133,39 @@ class FakePdp:
         if self.data is None:
             return Decision(False, "mcpgw.registry_not_loaded", "registry data not loaded")
         p, r, action = req["principal"], req["resource"], req["action"]
+        kind = p["type"]
+        if kind not in ("agent", "user", "agent_for_user"):
+            return Decision(False, "mcpgw.principal_type", "")
         if action not in self.ROLES:
             return Decision(False, "mcpgw.action_unknown", "")
+        holder = "agent" if kind == "agent" else "user"
         if not set(p["roles"]) & self.ROLES[action]:
-            return Decision(False, "mcpgw.role_required", f"agent lacks a role permitting {action}")
-        grant = self.data["agents"].get(p["id"], {}).get("grants", {}).get(r["server"])
-        if grant is None:
+            return Decision(
+                False, "mcpgw.role_required", f"{holder} lacks a role permitting {action}"
+            )
+        agent = self.data["agents"].get(p["id"], {})
+        if kind == "agent_for_user" and not agent.get("on_behalf_of"):
+            return Decision(False, "mcpgw.delegation_not_allowed", "")
+        grant = agent.get("grants", {}).get(r["server"])
+        if kind != "user" and grant is None:
             return Decision(
                 False, "mcpgw.grant_required", f"agent has no grant for server {r['server']}"
             )
-        test_agents = self.data["servers"].get(r["server"], {}).get("test_agents", [])
-        if r["state"] != "approved" and not (r["state"] == "sandbox" and p["id"] in test_agents):
+        srv = self.data["servers"].get(r["server"], {})
+        if kind != "agent" and not set(p["roles"]) & set(srv.get("user_roles", [])):
+            return Decision(
+                False,
+                "mcpgw.user_access_required",
+                f"user has no role that opens server {r['server']}",
+            )
+        test_agents = srv.get("test_agents", [])
+        if r["state"] != "approved" and not (
+            kind == "agent" and r["state"] == "sandbox" and p["id"] in test_agents
+        ):
             return Decision(False, "mcpgw.server_not_approved", f"server state is {r['state']}")
-        if action == "tools/call" and r["destructive"] and not grant.get("allow_destructive"):
-            return Decision(False, "mcpgw.destructive_tool", "")
+        if action == "tools/call" and r["destructive"]:
+            if kind != "agent" or not (grant or {}).get("allow_destructive"):
+                return Decision(False, "mcpgw.destructive_tool", "")
         return Decision(True, "mcpgw.grant_allows", "role and grant match")
 
     async def decide(self, request: dict[str, Any]) -> Decision:
@@ -229,6 +260,7 @@ def make_registry(*, upstream_state: str = "approved") -> Registry:
         tier="T3",
         hosting="third-party-remote",
         allowed_hosts=("upstream.test",),
+        user_roles=frozenset({"Mcp.Users.Lab"}),
     )
     reg.agents_by_client_id[SAMPLE_CLIENT_ID] = Agent(
         name="agent-sample-lab",
@@ -238,6 +270,13 @@ def make_registry(*, upstream_state: str = "approved") -> Registry:
     )
     reg.agents_by_client_id[NOACCESS_CLIENT_ID] = Agent(
         name="agent-noaccess-lab", client_id=NOACCESS_CLIENT_ID, owner="owners"
+    )
+    reg.agents_by_client_id[DELEGATE_CLIENT_ID] = Agent(
+        name="agent-delegate-lab",
+        client_id=DELEGATE_CLIENT_ID,
+        owner="owners",
+        grants=(Grant("mslearn", allow_destructive=True),),
+        on_behalf_of=True,
     )
     return reg
 
@@ -296,6 +335,7 @@ async def running_gateway(
         audience=[AUDIENCE],
         resource_url=GATEWAY_URL,
         allowed_hosts=["gateway.test"],
+        user_client_ids=[HOST_CLIENT_ID],
         tools_cache_seconds=0,
         drift_check_seconds=0,
         **settings_overrides,

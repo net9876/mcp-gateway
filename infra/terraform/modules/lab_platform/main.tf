@@ -33,6 +33,7 @@ locals {
   common_env = merge(local.agent_env, {
     MCPGW_TENANT_ID                = var.tenant_id
     MCPGW_AUDIENCE                 = jsonencode([var.gateway_client_id, "api://${var.gateway_client_id}"])
+    MCPGW_USER_CLIENT_IDS          = jsonencode(var.user_client_ids)
     MCPGW_RESOURCE_URL             = "https://${local.public_fqdn}/mcp"
     MCPGW_ALLOWED_HOSTS            = jsonencode([local.public_fqdn])
     MCPGW_ALLOWED_ORIGINS          = jsonencode(["https://${local.public_fqdn}"])

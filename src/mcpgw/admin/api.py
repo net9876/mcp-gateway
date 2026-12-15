@@ -68,19 +68,30 @@ def admin_routes(deps: AdminDeps) -> list[Route]:
             principal = principal_from(await deps.verifier.verify_token(token), deps.registry())
             if principal is None:
                 return _error(401, "unauthenticated", "invalid token or unknown client")
-            allowed = ADMIN_ROLE in principal.roles
+            # IDN-012: administration stays with agents acting as themselves; a signed-in
+            # user (or an agent acting for one) is refused until PIM-backed admin exists.
+            is_agent = principal.kind == "agent"
+            allowed = is_agent and ADMIN_ROLE in principal.roles
             deps.audit.emit(
                 AuditEvent(
                     method=f"admin/{action}",
                     decision="allow" if allowed else "deny",
                     request_id=request.headers.get("x-request-id", ""),
                     agent_id=principal.client_id,
-                    agent_name=principal.agent.name,
-                    policy_id="mcpgw.admin_role" if allowed else "mcpgw.role_required",
+                    agent_name=principal.agent_name,
+                    user_id=principal.user_id,
+                    policy_id="mcpgw.admin_role"
+                    if allowed
+                    else ("mcpgw.role_required" if is_agent else "mcpgw.principal_type"),
                 )
             )
             if not allowed:
-                return _error(403, "forbidden", f"the {ADMIN_ROLE} role is required")
+                msg = (
+                    f"the {ADMIN_ROLE} role is required"
+                    if is_agent
+                    else "the admin API accepts only agents acting as themselves"
+                )
+                return _error(403, "forbidden", msg)
             try:
                 return await handler(request, principal)
             except admin.NotFound as exc:
@@ -134,7 +145,7 @@ def admin_routes(deps: AdminDeps) -> list[Route]:
                 str(body.get("kind", "")),
                 str(body.get("target", "")),
                 reason=str(body.get("reason", "")),
-                actor=f"agent:{p.agent.name}",
+                actor=f"agent:{p.subject}",
             )
             out = admin.view(row)
         await deps.refresh()  # this replica applies it at once; others on their next poll
@@ -142,7 +153,7 @@ def admin_routes(deps: AdminDeps) -> list[Route]:
 
     async def delete_suspension(request: Request, p: Principal) -> JSONResponse:
         async with transaction(deps.sessions) as s:
-            row = await admin.lift(s, int(request.path_params["id"]), actor=f"agent:{p.agent.name}")
+            row = await admin.lift(s, int(request.path_params["id"]), actor=f"agent:{p.subject}")
             out = admin.view(row)
         await deps.refresh()
         return JSONResponse(out)
@@ -152,7 +163,7 @@ def admin_routes(deps: AdminDeps) -> list[Route]:
         dry_run = bool(body.get("dry_run", False))
         async with deps.sessions() as s, s.begin():
             result = await apply_all(
-                s, deps.registry_dir, actor=f"agent:{p.agent.name}", namespace=deps.namespace
+                s, deps.registry_dir, actor=f"agent:{p.subject}", namespace=deps.namespace
             )
             if dry_run:
                 await s.rollback()

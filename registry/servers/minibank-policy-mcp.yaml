@@ -17,6 +17,7 @@ _meta:
     alias: minibank-policy-mcp
     lifecycle: approved          # 2026-12-14; see minibank-mcp-l2.yaml
     tier: T3                     # internal, non-customer reference documents
+    user_roles: [Mcp.Users.Lab]  # R2: users holding this app role (ADR 0016)
     hosting: internal
     owner_team: gateway-maintainers
     data_classification: internal

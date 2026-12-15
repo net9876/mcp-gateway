@@ -42,6 +42,12 @@ variable "agent_client_ids" {
   default     = {}
 }
 
+variable "user_client_ids" {
+  description = "Pre-registered host apps users sign in through (MCPGW_USER_CLIENT_IDS, ADR 0016)."
+  type        = list(string)
+  default     = []
+}
+
 variable "image_tag" {
   description = "Tag of the images in the gateway ACR (mcpgw, mcpgw-opa and the fixtures), used when the apps are created. Later rollouts (deploy-lab workflow) change images outside Terraform."
   type        = string
