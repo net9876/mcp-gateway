@@ -33,7 +33,9 @@ ureq(type, id, roles, action, server, destructive) := {
 
 lab_user := ["Mcp.Tools.Invoke", "Mcp.Users.Lab"]
 
-decide(r) := authz.decision with input as r with data.mcpgw.registry as reg
+decide(r) := d if {
+	d := authz.decision with input as r with data.mcpgw.registry as reg
+}
 
 test_user_with_role_and_server_access_allowed if {
 	d := decide(ureq("user", "user:u1", lab_user, "tools/call", "mslearn", false))
