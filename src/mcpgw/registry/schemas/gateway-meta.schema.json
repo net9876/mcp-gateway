@@ -102,6 +102,15 @@
       },
       "uniqueItems": true
     },
+    "user_roles": {
+      "description": "IDN-005 / AUZ-005: Entra app roles whose users may use this server, directly through a host or through an agent acting for them. Absent = no user access.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,119}$"
+      },
+      "uniqueItems": true
+    },
     "terms_url": {
       "type": "string"
     },

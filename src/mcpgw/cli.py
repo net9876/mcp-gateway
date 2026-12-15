@@ -460,9 +460,9 @@ def main(argv: list[str] | None = None) -> int:
         help="evidence kept elsewhere: image digest, scan run, SBOM, approval PR (repeatable)",
     )
     p_ev.set_defaults(func=_evidence)
-    p_su = sub.add_parser("suspend", help="kill switch: suspend a server, tool or agent")
-    p_su.add_argument("kind", choices=["server", "tool", "agent"])
-    p_su.add_argument("target", help="server alias, '<alias>.<tool>' or agent name")
+    p_su = sub.add_parser("suspend", help="kill switch: suspend a server, tool, agent or user")
+    p_su.add_argument("kind", choices=["server", "tool", "agent", "user"])
+    p_su.add_argument("target", help="server alias, '<alias>.<tool>', agent name or user object ID")
     p_su.add_argument("--reason", required=True)
     p_su.add_argument("--actor", default="cli")
     p_su.add_argument("--database-url", default=None)

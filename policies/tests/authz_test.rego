@@ -9,11 +9,92 @@ reg := {
 		"agent-sample": {"owner": "owner-a", "grants": {"mslearn": {"allow_destructive": false}}},
 		"agent-writer": {"owner": "owner-a", "grants": {"mslearn": {"allow_destructive": true}}},
 		"agent-noaccess": {"owner": "owner-a", "grants": {}},
+		"agent-delegate": {"owner": "owner-a", "on_behalf_of": true, "grants": {
+			"mslearn": {"allow_destructive": true},
+			"bank": {"allow_destructive": false},
+		}},
 	},
 	"servers": {
-		"mslearn": {"state": "approved", "tier": "T3", "test_agents": []},
-		"newsrv": {"state": "sandbox", "tier": "T3", "test_agents": ["agent-sample"]},
+		"mslearn": {"state": "approved", "tier": "T3", "test_agents": [], "user_roles": ["Mcp.Users.Lab"]},
+		"newsrv": {"state": "sandbox", "tier": "T3", "test_agents": ["agent-sample"], "user_roles": ["Mcp.Users.Lab"]},
+		"bank": {"state": "approved", "tier": "T2", "test_agents": [], "user_roles": ["Mcp.Users.Bank"]},
+		"policydocs": {"state": "approved", "tier": "T3", "test_agents": [], "user_roles": ["Mcp.Users.Lab"]},
 	},
+}
+
+# --- Users and agents acting for users (R2: IDN-005, IDN-007, AUZ-005) ------------------
+
+ureq(type, id, roles, action, server, destructive) := {
+	"principal": {"type": type, "id": id, "roles": roles, "user": {"id": "u1"}},
+	"action": action,
+	"resource": {"server": server, "tool": "t", "state": reg.servers[server].state, "destructive": destructive},
+	"context": {},
+}
+
+lab_user := ["Mcp.Tools.Invoke", "Mcp.Users.Lab"]
+
+decide(r) := authz.decision with input as r with data.mcpgw.registry as reg
+
+test_user_with_role_and_server_access_allowed if {
+	d := decide(ureq("user", "user:u1", lab_user, "tools/call", "mslearn", false))
+	d.allow == true
+}
+
+test_user_without_server_role_denied if {
+	d := decide(ureq("user", "user:u1", lab_user, "tools/call", "bank", false))
+	d.policy_id == "mcpgw.user_access_required"
+}
+
+test_user_without_action_role_denied if {
+	d := decide(ureq("user", "user:u1", ["Mcp.Users.Lab"], "tools/call", "mslearn", false))
+	d.policy_id == "mcpgw.role_required"
+	d.reason == "user lacks a role permitting tools/call"
+}
+
+test_user_read_role_lists_only if {
+	decide(ureq("user", "user:u1", ["Mcp.Tools.Read", "Mcp.Users.Lab"], "tools/list", "mslearn", false)).allow == true
+	decide(ureq("user", "user:u1", ["Mcp.Tools.Read", "Mcp.Users.Lab"], "tools/call", "mslearn", false)).allow == false
+}
+
+test_user_never_reaches_sandbox if {
+	d := decide(ureq("user", "user:u1", lab_user, "tools/call", "newsrv", false))
+	d.policy_id == "mcpgw.server_not_approved"
+}
+
+test_user_cannot_call_destructive if {
+	d := decide(ureq("user", "user:u1", lab_user, "tools/call", "mslearn", true))
+	d.policy_id == "mcpgw.destructive_tool"
+}
+
+test_delegation_needs_both_sides if {
+	# agent grant + user access: allowed
+	decide(ureq("agent_for_user", "agent-delegate", lab_user, "tools/call", "mslearn", false)).allow == true
+
+	# agent grant, no user access: denied (the user cannot reach bank)
+	decide(ureq("agent_for_user", "agent-delegate", lab_user, "tools/call", "bank", false)).policy_id == "mcpgw.user_access_required"
+
+	# user access, no agent grant: denied
+	decide(ureq("agent_for_user", "agent-delegate", lab_user, "tools/call", "policydocs", false)).policy_id == "mcpgw.grant_required"
+}
+
+test_delegation_uses_the_users_roles if {
+	d := decide(ureq("agent_for_user", "agent-delegate", ["Mcp.Users.Lab"], "tools/call", "mslearn", false))
+	d.policy_id == "mcpgw.role_required"
+}
+
+test_delegation_refused_for_agent_without_flag if {
+	d := decide(ureq("agent_for_user", "agent-sample", lab_user, "tools/call", "mslearn", false))
+	d.policy_id == "mcpgw.delegation_not_allowed"
+}
+
+test_delegated_destructive_denied_even_with_agent_grant if {
+	d := decide(ureq("agent_for_user", "agent-delegate", lab_user, "tools/call", "mslearn", true))
+	d.policy_id == "mcpgw.destructive_tool"
+}
+
+test_unknown_principal_type_denied if {
+	d := decide(ureq("service", "x", lab_user, "tools/call", "mslearn", false))
+	d.policy_id == "mcpgw.principal_type"
 }
 
 req(agent, roles, action, server, state, destructive) := {

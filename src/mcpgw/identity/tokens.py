@@ -1,12 +1,20 @@
-"""Entra ID access-token validation for agents (IDN-001, IDN-006, IDN-010, IDN-013).
+"""Entra ID access-token validation (IDN-001, IDN-005, IDN-006, IDN-007, IDN-010, IDN-013).
 
-Agents authenticate with the OAuth 2.0 client-credentials grant. The gateway accepts
-only v2 tokens issued by the configured tenant for the gateway's own audience, then
-resolves the calling application (``azp``, or ``appid`` on v1-shaped claims) to a
-registered agent. Unknown agents are rejected like invalid tokens (401).
+Three kinds of caller, told apart by the token (ADR 0016):
 
-The raw token is kept only inside the SDK's ``AccessToken`` for the life of the request;
-it is never logged, audited or forwarded to an upstream (IDN-003).
+* **agent**: client-credentials (app-only) token, no ``scp``. The calling application
+  (``azp``, or ``appid`` on v1-shaped claims) must be a registered agent; ``roles`` are
+  the agent's app roles.
+* **user**: delegated token (``scp`` carries the gateway's user scope) issued to a
+  pre-registered MCP host application (``user_client_ids``). The principal is the user
+  (``oid``); ``roles`` are the user's app roles.
+* **agent_for_user**: delegated token issued to a registered agent that may act for users
+  (``on_behalf_of``), typically through the Entra on-behalf-of flow. Both identities are
+  kept and policy checks both (intersection rule, AUZ-005).
+
+Everything else is rejected like an invalid token (401). The raw token is kept only inside
+the SDK's ``AccessToken`` for the life of the request; it is never logged, audited or
+forwarded to an upstream (IDN-003).
 """
 
 from __future__ import annotations
@@ -15,7 +23,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import anyio
 import jwt
@@ -23,6 +31,8 @@ from jwt import PyJWK
 from mcp.server.auth.provider import AccessToken
 
 from mcpgw.registry.static import Agent, Registry
+
+PrincipalKind = Literal["agent", "user", "agent_for_user"]
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +98,8 @@ class EntraTokenVerifier:
         resource_url: str,
         leeway_seconds: int = 60,
         on_failure: Callable[[AuthFailure], None] | None = None,
+        user_scope: str = "Mcp.Access",
+        user_client_ids: list[str] | None = None,
     ) -> None:
         if not audiences:
             raise ValueError("at least one accepted audience is required")
@@ -98,6 +110,8 @@ class EntraTokenVerifier:
         self._resource_url = resource_url
         self._leeway = leeway_seconds
         self._on_failure = on_failure
+        self._user_scope = user_scope
+        self._user_clients = frozenset(user_client_ids or ())
 
     def _fail(self, code: str, client_id: str | None = None) -> None:
         if self._on_failure is not None:
@@ -147,15 +161,45 @@ class EntraTokenVerifier:
         if not isinstance(client_id, str) or not client_id:
             return self._fail("missing_client_id")
         agent = self._registry().agent_for(client_id)
-        if agent is None:
-            return self._fail("unknown_agent", client_id)
+
+        scp = claims.get("scp")
+        kind: PrincipalKind
+        user_id: str | None = None
+        if scp is None:
+            # App-only token: the caller is an agent acting as itself.
+            if agent is None:
+                return self._fail("unknown_agent", client_id)
+            kind = "agent"
+        else:
+            # Delegated token: a user signed in, through a host or an agent (IDN-005/007).
+            scopes = str(scp).split() if isinstance(scp, str) else []
+            if self._user_scope not in scopes:
+                return self._fail("missing_user_scope", client_id)
+            oid = claims.get("oid")
+            if not isinstance(oid, str) or not oid:
+                return self._fail("missing_user", client_id)
+            user_id = oid
+            if agent is not None:
+                if not agent.on_behalf_of:
+                    return self._fail("agent_not_delegated", client_id)
+                kind = "agent_for_user"
+            elif client_id in self._user_clients:
+                kind = "user"
+            else:
+                return self._fail("unknown_client", client_id)
 
         roles_claim = claims.get("roles", [])
         roles: list[str] = []
         if isinstance(roles_claim, list):
             roles = [r for r in cast(list[object], roles_claim) if isinstance(r, str)]
-        safe_claims = {k: claims[k] for k in ("iss", "tid", "oid", "azp", "appid") if k in claims}
-        safe_claims["agent"] = agent.name
+        safe_claims: dict[str, Any] = {
+            k: claims[k] for k in ("iss", "tid", "oid", "azp", "appid") if k in claims
+        }
+        safe_claims["kind"] = kind
+        if agent is not None:
+            safe_claims["agent"] = agent.name
+        if user_id is not None:
+            safe_claims["user"] = user_id
         exp = claims.get("exp")
         return AccessToken(
             token=token,
@@ -170,15 +214,55 @@ class EntraTokenVerifier:
 
 @dataclass(frozen=True, slots=True)
 class Principal:
-    agent: Agent
+    """Who is calling. ``roles`` are the token's app roles: the agent's for ``agent``, the
+    user's for ``user`` and ``agent_for_user`` (Entra puts the user's roles in delegated
+    tokens; the agent's own permissions come from its registry grants)."""
+
+    agent: Agent | None
     client_id: str
     roles: tuple[str, ...]
+    user_id: str | None = None
+
+    @property
+    def kind(self) -> PrincipalKind:
+        if self.user_id is None:
+            return "agent"
+        return "user" if self.agent is None else "agent_for_user"
+
+    @property
+    def agent_name(self) -> str | None:
+        return self.agent.name if self.agent is not None else None
+
+    @property
+    def subject(self) -> str:
+        """Name used for quotas and in policy input: the agent, else ``user:<oid>``.
+
+        An agent acting for users spends its own quota (one budget per agent)."""
+        if self.agent is not None:
+            return self.agent.name
+        return f"user:{self.user_id}"
 
 
 def principal_from(token: AccessToken | None, registry: Registry) -> Principal | None:
+    """Re-resolve the verified token against the current registry (it may have changed
+    since the token was verified, e.g. an agent removed or no longer delegated)."""
     if token is None:
         return None
+    claims = token.claims or {}
+    kind = claims.get("kind", "agent")
     agent = registry.agent_for(token.client_id)
-    if agent is None:
+    roles = tuple(token.scopes)
+    if kind == "agent":
+        if agent is None:
+            return None
+        return Principal(agent=agent, client_id=token.client_id, roles=roles)
+    user = claims.get("user")
+    if not isinstance(user, str) or not user:
         return None
-    return Principal(agent=agent, client_id=token.client_id, roles=tuple(token.scopes))
+    if kind == "agent_for_user":
+        if agent is None or not agent.on_behalf_of:
+            return None
+        return Principal(agent=agent, client_id=token.client_id, roles=roles, user_id=user)
+    if kind == "user" and agent is None:
+        return Principal(agent=None, client_id=token.client_id, roles=roles, user_id=user)
+    return None

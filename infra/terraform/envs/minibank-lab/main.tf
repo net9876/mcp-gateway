@@ -113,7 +113,34 @@ module "entra" {
       purpose = "Negative tests: no roles, no grants."
       roles   = []
     }
+    "agent-delegate-lab" = {
+      owner        = "gateway-maintainers"
+      purpose      = "Acts for signed-in users (on-behalf-of) in examples/user_client.py."
+      roles        = []
+      on_behalf_of = true
+    }
   }
+  # R2 (ADR 0016): users sign in through the host app; the deployer is the lab user.
+  host_app_name     = "mcpgw-lab-host"
+  user_access_roles = { "Mcp.Users.Lab" = "Lab users: servers whose manifests list this role" }
+  users = {
+    deployer = {
+      object_id = data.azuread_user.deployer.object_id
+      roles     = ["Mcp.Tools.Invoke", "Mcp.Users.Lab"]
+    }
+  }
+}
+
+output "user_scope" {
+  value = module.entra.user_scope
+}
+
+output "host_client_id" {
+  value = module.entra.host_client_id
+}
+
+output "agent_user_scopes" {
+  value = module.entra.agent_user_scopes
 }
 
 output "gateway_client_id" {
@@ -138,6 +165,7 @@ module "lab" {
   tenant_id                  = data.azuread_client_config.current.tenant_id
   gateway_client_id          = module.entra.gateway_client_id
   agent_client_ids           = module.entra.agent_client_ids
+  user_client_ids            = compact([module.entra.host_client_id])
   image_tag                  = var.image_tag
   allowed_ip_ranges          = var.allowed_ip_ranges
   admin_ip_ranges            = var.admin_ip_ranges

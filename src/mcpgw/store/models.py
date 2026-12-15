@@ -59,6 +59,7 @@ class Server(Base):
     credential: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     upstream_headers: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     dlp: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)  # SEC-010
+    user_roles: Mapped[list[str] | None] = mapped_column(JSON, default=None)  # IDN-005
     # Last intake/refresh probe (REG-009)
     probe_at: Mapped[datetime | None] = mapped_column(default=None)
     probe_protocol_version: Mapped[str | None] = mapped_column(String(20), default=None)
@@ -127,6 +128,7 @@ class Agent(Base):
     # Either a literal client ID or the name of the environment variable holding it.
     client_id: Mapped[str | None] = mapped_column(String(255), default=None)
     client_id_env: Mapped[str | None] = mapped_column(String(255), default=None)
+    on_behalf_of: Mapped[bool] = mapped_column(default=False)  # IDN-007
 
     grants: Mapped[list[RoleGrant]] = relationship(
         back_populates="agent", cascade="all, delete-orphan", order_by="RoleGrant.server_alias"
@@ -152,7 +154,7 @@ class Suspension(Base):
     __table_args__ = (Index("ix_suspension_active", "kind", "target", "lifted_at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    kind: Mapped[str] = mapped_column(String(10))  # server | tool | agent
+    kind: Mapped[str] = mapped_column(String(10))  # server | tool | agent | user
     target: Mapped[str] = mapped_column(String(300))
     reason: Mapped[str] = mapped_column(Text)
     actor: Mapped[str] = mapped_column(String(255))

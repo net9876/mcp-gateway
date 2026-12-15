@@ -1,0 +1,12 @@
+# Lab agent that acts for signed-in users (R2: IDN-007, AUZ-005; ADR 0016). It exchanges
+# the user's token for a gateway token with the Entra on-behalf-of flow; the gateway then
+# sees both identities and allows a call only where the agent's grant and the user's
+# access overlap. The Entra client ID is tenant-specific, read from the variable below.
+name: agent-delegate-lab
+client_id_env: MCPGW_AGENT_DELEGATE_LAB_CLIENT_ID
+owner: gateway-maintainers
+purpose: Acts for signed-in users in examples/user_client.py (delegation demo and tests).
+on_behalf_of: true
+grants:
+  - server: mslearn            # users have it too: allowed when acting for a lab user
+  - server: minibank-mcp-l2    # lab users lack it: denied when acting for one

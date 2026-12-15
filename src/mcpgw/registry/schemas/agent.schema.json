@@ -12,6 +12,7 @@
     "client_id_env": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
     "owner": {"type": "string", "minLength": 1},
     "purpose": {"type": "string"},
+    "on_behalf_of": {"type": "boolean", "description": "IDN-007: the agent may act for a signed-in user (delegated token). Its grants then intersect with the user's access (AUZ-005)."},
     "grants": {
       "type": "array",
       "items": {

@@ -85,6 +85,7 @@ async def bundle(
             "egress_hosts": row.egress_hosts,
             "destructive_tools": row.destructive_tools,
             "test_agents": row.test_agents,
+            "user_roles": row.user_roles,
             "credential": row.credential,  # mode and secret name only
             "dlp": row.dlp,
             "source": row.source,
