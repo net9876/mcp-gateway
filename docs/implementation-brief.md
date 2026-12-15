@@ -215,6 +215,8 @@ The last milestone of this gateway (ADR 0016). One PR:
 - Kill switch for users (`mcpgw suspend user <oid>`); admin API refuses user principals (IDN-012).
 - Entra (Terraform): user scope, `Mcp.Users.Lab`, public host app `mcpgw-lab-host`, delegating agent `agent-delegate-lab` with its own API, pre-authorizations, the deployer as lab user. `examples/user_client.py` signs in with the device code flow and runs both paths.
 
+Done 2026-12-15 (PR #36, deployed): live check with a real sign-in. The lab user saw mslearn, deepwiki and minibank-policy-mcp and was refused minibank-mcp-l2 (`mcpgw.user_access_required`); `agent-delegate-lab` acting for the same user saw mslearn only. With M7 the gateway is complete as planned; what remains is listed below and in the ADRs.
+
 Requirements: IDN-001 (scopes), IDN-004 (pre-registered host), IDN-005, IDN-007, AUZ-002, AUZ-005, AUD-001, LIFE-003. Not in M7: OBO toward upstreams (no upstream needs user identity yet), step-up and approval flows for users, `acr`/`amr` policies, a facade for hosts that need DCR or CIMD.
 
 ## 5. Baseline policy for M1 (OPA)
@@ -283,3 +285,14 @@ Not in R1: APIM (DEC-01), Application Gateway / Front Door, Azure Firewall, Even
 ## 9. Out of scope for this brief
 
 Admin web portal (Q-09), bulk onboarding and auto-discovery (R2), OBO toward upstreams and per-user upstream OAuth (M7 covers users and delegation toward the gateway), full MRTR ↔ server-initiated translation (R2), AWS (R3), LLM traffic (Q-07).
+
+## 10. Open items after M7 (gateway complete, 2026-12-15)
+
+- Run the signed `deploy-lab` workflow once (cosign signing is built and tested in CI, never run end to end); the lab is deployed from a workstation.
+- Durable SBOM storage (CI artifacts expire after 90 days).
+- Prune audit rows from PostgreSQL once exported; lock blob retention in production.
+- M6d gaps: degraded mode, agent+tool concurrency, effective-limit metric.
+- Redis `AdmissionStore`, 2,000 req/s load test, adaptive throttling (NFR-AVAIL-007).
+- OBO toward upstreams, step-up/approval for users, `acr`/`amr` rules, an authorization-server facade for hosts that need DCR or CIMD (ADR 0016).
+- MiniBank's own deployment behind the gateway needs a network path between the two Container Apps environments.
+- Lab agent secrets expire 2027-03-12 (`agent-delegate-lab`: 2027-03-15).
