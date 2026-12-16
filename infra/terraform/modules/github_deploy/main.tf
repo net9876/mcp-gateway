@@ -29,6 +29,20 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_subject_prefix" {
+  description = <<-EOT
+    Start of the OIDC subject GitHub issues for the repository. GitHub uses immutable IDs
+    (repo:<owner>@<owner-id>/<name>@<repo-id>), which a renamed or re-created repository
+    cannot take over. Read it with:
+    gh api repos/<owner>/<name>/actions/oidc/customization/sub --jq .sub_claim_prefix
+  EOT
+  type        = string
+  validation {
+    condition     = can(regex("^repo:[^@/]+@[0-9]+/[^@/]+@[0-9]+$", var.github_subject_prefix))
+    error_message = "github_subject_prefix must look like repo:<owner>@<id>/<name>@<id>."
+  }
+}
+
 variable "github_environment" {
   description = "Only jobs running in this GitHub environment (with its approval rule) get a token."
   type        = string
@@ -64,7 +78,7 @@ resource "azuread_application_federated_identity_credential" "github" {
   description    = "${var.github_repository}, environment ${var.github_environment}"
   audiences      = ["api://AzureADTokenExchange"]
   issuer         = "https://token.actions.githubusercontent.com"
-  subject        = "repo:${var.github_repository}:environment:${var.github_environment}"
+  subject        = "${var.github_subject_prefix}:environment:${var.github_environment}"
 }
 
 # az acr build needs more than AcrPush (scheduleRun); Contributor on this registry only.

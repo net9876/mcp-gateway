@@ -51,6 +51,11 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_subject_prefix" {
+  description = "OIDC subject prefix GitHub issues for the repository (immutable IDs): gh api repos/<owner>/<name>/actions/oidc/customization/sub --jq .sub_claim_prefix. Set in the git-ignored terraform.tfvars."
+  type        = string
+}
+
 data "azuread_client_config" "current" {}
 
 data "azuread_user" "deployer" {
@@ -92,6 +97,7 @@ module "deploy_oidc" {
   app_name                     = "mcpgw-example-deploy-github"
   owner_object_ids             = [data.azuread_client_config.current.object_id]
   github_repository            = var.github_repository
+  github_subject_prefix        = var.github_subject_prefix
   github_environment           = "lab"
   acr_id                       = module.platform.acr_id
   container_app_ids            = module.platform.container_app_ids
