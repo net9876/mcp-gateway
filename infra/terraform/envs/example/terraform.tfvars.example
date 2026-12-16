@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+
+github_repository = "<owner>/<name>"
+
+# OIDC subject prefix of your repository (GitHub immutable IDs). Read it with:
+#   gh api repos/<owner>/<name>/actions/oidc/customization/sub --jq .sub_claim_prefix
+github_subject_prefix = "repo:<owner>@<owner-id>/<name>@<repo-id>"
