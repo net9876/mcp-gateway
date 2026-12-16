@@ -15,14 +15,19 @@ output "controlplane_app" {
   value = azurerm_container_app.controlplane.name
 }
 
+# Everything deploy-lab rolls out: the deploy identity gets Contributor on each of these.
 output "container_app_ids" {
-  value = {
-    dataplane    = azurerm_container_app.dataplane.id
-    controlplane = azurerm_container_app.controlplane.id
-    stdio        = azurerm_container_app.everything_stdio.id
-    everything   = azurerm_container_app.everything.id
-    audit_export = azurerm_container_app_job.audit_export.id
-  }
+  value = merge(
+    {
+      dataplane    = azurerm_container_app.dataplane.id
+      controlplane = azurerm_container_app.controlplane.id
+      stdio        = azurerm_container_app.everything_stdio.id
+      everything   = azurerm_container_app.everything.id
+      audit_export = azurerm_container_app_job.audit_export.id
+    },
+    # M6g: the gateway's copies of MiniBank's MCP servers (key: registry alias).
+    { for alias, app in azurerm_container_app.minibank : alias => app.id },
+  )
 }
 
 output "audit_export_job" {
