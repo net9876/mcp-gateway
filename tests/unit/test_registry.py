@@ -202,3 +202,10 @@ def test_limits_block() -> None:
         {"burst": 5},
     ):
         assert problems(manifest(limits=bad)), bad
+
+
+def test_payment_hold_agent_reaches_only_the_two_read_only_minibank_servers() -> None:
+    env = {"MCPGW_AGENT_PAYMENT_HOLD_CLIENT_ID": "hold"}
+    agent = load_registry(ROOT / "registry", env).agent_for("hold")
+    assert agent is not None and not agent.on_behalf_of
+    assert {g.server for g in agent.grants} == {"minibank-mcp-l2", "minibank-policy-mcp"}

@@ -35,6 +35,11 @@ locals {
       for role in cfg.roles : "${agent}/${role}" => { agent = agent, role = role }
     }
   ]...)
+  workload_assignments = merge([
+    for agent, cfg in var.workload_agents : {
+      for role in cfg.roles : "${agent}/${role}" => { principal_id = cfg.principal_id, role = role }
+    }
+  ]...)
   user_assignments = merge([
     for label, u in var.users : {
       for role in u.roles : "${label}/${role}" => { object_id = u.object_id, role = role }
@@ -169,6 +174,15 @@ resource "azuread_app_role_assignment" "agent" {
   for_each            = local.assignments
   app_role_id         = random_uuid.role[each.value.role].result
   principal_object_id = azuread_service_principal.agent[each.value.agent].object_id
+  resource_object_id  = azuread_service_principal.gateway.object_id
+
+  depends_on = [azuread_application.gateway]
+}
+
+resource "azuread_app_role_assignment" "workload_agent" {
+  for_each            = local.workload_assignments
+  app_role_id         = random_uuid.role[each.value.role].result
+  principal_object_id = each.value.principal_id
   resource_object_id  = azuread_service_principal.gateway.object_id
 
   depends_on = [azuread_application.gateway]
