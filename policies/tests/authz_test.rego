@@ -144,6 +144,45 @@ test_deny_no_grant if {
 	d.policy_id == "mcpgw.grant_required"
 }
 
+# --- Grants limited to named tools (AUZ-003) ---------------------------------------------
+
+limited := json.patch(reg, [
+	{"op": "add", "path": "/agents/agent-sample/grants/mslearn/tools", "value": ["search"]},
+	{"op": "add", "path": "/agents/agent-delegate/grants/mslearn/tools", "value": ["search"]},
+])
+
+tool_req(r, tool) := json.patch(r, [{"op": "replace", "path": "/resource/tool", "value": tool}])
+
+decide_limited(r) := d if {
+	d := authz.decision with input as r with data.mcpgw.registry as limited
+}
+
+test_tool_grant_allows_only_named_tool if {
+	some action in ["tools/list", "tools/call"]
+	r := req("agent-sample", ["Mcp.Tools.Invoke"], action, "mslearn", "approved", false)
+	decide_limited(tool_req(r, "search")).allow == true
+	d := decide_limited(tool_req(r, "fetch"))
+	d.allow == false
+	d.policy_id == "mcpgw.tool_not_granted"
+}
+
+test_tool_grant_applies_to_agent_acting_for_user if {
+	r := ureq("agent_for_user", "agent-delegate", lab_user, "tools/call", "mslearn", false)
+	decide_limited(tool_req(r, "search")).allow == true
+	decide_limited(tool_req(r, "fetch")).policy_id == "mcpgw.tool_not_granted"
+}
+
+test_tool_grant_does_not_limit_direct_users if {
+	r := ureq("user", "user:u1", lab_user, "tools/call", "mslearn", false)
+	decide_limited(tool_req(r, "fetch")).allow == true
+}
+
+test_missing_tool_name_denied_by_limited_grant if {
+	r := req("agent-sample", ["Mcp.Tools.Invoke"], "tools/call", "mslearn", "approved", false)
+	decide_limited(tool_req(r, null)).policy_id == "mcpgw.tool_not_granted"
+	decide_limited(json.remove(r, ["/resource/tool"])).allow == false
+}
+
 test_deny_unknown_agent if {
 	d := authz.decision with input as req("stranger", ["Mcp.Tools.Invoke"], "tools/call", "mslearn", "approved", false)
 		with data.mcpgw.registry as reg

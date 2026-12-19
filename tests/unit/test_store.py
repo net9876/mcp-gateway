@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from mcpgw.cli import main
-from mcpgw.registry.static import load_registry
+from mcpgw.registry.static import Grant, load_registry
 from mcpgw.store import models as m
 from mcpgw.store.apply import ApplyError, apply_all
 from mcpgw.store.db import make_engine, sessionmaker, transaction, upgrade
@@ -186,6 +186,27 @@ async def test_db_registry_matches_file_registry(db: async_sessionmaker[AsyncSes
     from_files = load_registry(ROOT / "registry", ENV)
     assert from_db.servers == from_files.servers
     assert from_db.to_policy_data() == from_files.to_policy_data()
+
+
+@pytest.mark.req("AUZ-003")
+async def test_tool_limited_grant_round_trips(
+    db: async_sessionmaker[AsyncSession], registry_copy: Path
+) -> None:
+    await apply(db, registry_copy)
+    agent = registry_copy / "agents" / "agent-sample-lab.yaml"
+
+    async def stored() -> Grant:
+        async with db() as s:
+            (grant,) = (await load_registry_from_db(s, ENV)).agents_by_client_id["a"].grants
+        return grant
+
+    edit(agent, lambda d: d.update(grants=[{"server": "mslearn", "tools": ["b", "a"]}]))
+    assert await apply(db, registry_copy) == ["agent agent-sample-lab: updated"]
+    assert await stored() == Grant("mslearn", tools=("a", "b"))
+    assert await apply(db, registry_copy) == []  # idempotent
+    edit(agent, lambda d: d.update(grants=[{"server": "mslearn"}]))
+    assert await apply(db, registry_copy) == ["agent agent-sample-lab: updated"]
+    assert await stored() == Grant("mslearn")  # the whole server again
 
 
 def test_cli_upgrade_and_apply(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

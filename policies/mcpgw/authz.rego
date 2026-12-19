@@ -12,7 +12,7 @@
 # Data pushed by the gateway: data.mcpgw.registry.{agents, servers}.
 #
 # Who needs what (AUZ-005, intersection rule for delegation):
-#   agent           role + agent grant
+#   agent           role + agent grant (a grant with `tools` covers only those tools)
 #   user            role + a user role the server opens to (servers[s].user_roles)
 #   agent_for_user  role (the user's) + agent grant + on_behalf_of + the user's server access
 # Destructive tools stay agent-only: no step-up or approval flow for users yet.
@@ -43,6 +43,7 @@ deny_reasons(req) := [r |
 		_missing_role(req),
 		_not_delegated(req),
 		_no_grant(req),
+		_tool_not_granted(req),
 		_no_user_access(req),
 		_server_state(req),
 		_destructive(req),
@@ -88,6 +89,16 @@ _no_grant(req) := {"policy_id": "mcpgw.grant_required", "reason": sprintf("agent
 	_agent_side[req.principal.type]
 	not registry.agents[req.principal.id].grants[req.resource.server]
 } else := null
+
+# AUZ-003: a grant may name the tools it covers; without `tools` it covers the whole server.
+_tool_not_granted(req) := {"policy_id": "mcpgw.tool_not_granted", "reason": sprintf("agent's grant for server %v does not include tool %v", [req.resource.server, _tool_name(req)])} if {
+	_agent_side[req.principal.type]
+	granted := registry.agents[req.principal.id].grants[req.resource.server].tools
+	not _tool_name(req) in granted
+} else := null
+
+# Never undefined: a request without a tool name is denied, not skipped.
+_tool_name(req) := object.get(req.resource, "tool", null)
 
 _no_user_access(req) := {"policy_id": "mcpgw.user_access_required", "reason": sprintf("user has no role that opens server %v", [req.resource.server])} if {
 	_user_side[req.principal.type]

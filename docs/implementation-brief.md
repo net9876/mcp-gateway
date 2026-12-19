@@ -232,7 +232,7 @@ Input document (keep it stable; it is the PEP/PDP contract):
 }
 ```
 
-Rules: default deny; allow `tools/list` and `tools/call` only for agents with the right role **and** an explicit grant for that server (from `registry/agents/*.yaml`, loaded as OPA data); deny anything whose server state is not `approved` unless the agent is the server's test agent; deny tools marked destructive unless the grant says `allow_destructive: true`. Every decision returns `{"allow": bool, "policy_id": "...", "reason": "..."}`.
+Rules: default deny; allow `tools/list` and `tools/call` only for agents with the right role **and** an explicit grant for that server (from `registry/agents/*.yaml`, loaded as OPA data; a grant with `tools: [...]` covers only those tools, AUZ-003); deny anything whose server state is not `approved` unless the agent is the server's test agent; deny tools marked destructive unless the grant says `allow_destructive: true`. Every decision returns `{"allow": bool, "policy_id": "...", "reason": "..."}`.
 
 ## 6. First public MCP servers to onboard (in this order)
 

@@ -151,6 +151,12 @@ class FakePdp:
             return Decision(
                 False, "mcpgw.grant_required", f"agent has no grant for server {r['server']}"
             )
+        if kind != "user" and "tools" in (grant or {}) and r["tool"] not in grant["tools"]:
+            return Decision(
+                False,
+                "mcpgw.tool_not_granted",
+                f"agent's grant for server {r['server']} does not include tool {r['tool']}",
+            )
         srv = self.data["servers"].get(r["server"], {})
         if kind != "agent" and not set(p["roles"]) & set(srv.get("user_roles", [])):
             return Decision(

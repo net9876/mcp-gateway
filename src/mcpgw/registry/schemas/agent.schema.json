@@ -19,7 +19,12 @@
         "type": "object", "additionalProperties": false, "required": ["server"],
         "properties": {
           "server": {"type": "string"},
-          "allow_destructive": {"type": "boolean"}
+          "allow_destructive": {"type": "boolean"},
+          "tools": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1},
+            "description": "AUZ-003: the only tools of this server the agent may list and call (upstream names, exact match). Omitted = every tool of the server."
+          }
         }
       }
     }

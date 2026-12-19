@@ -1,0 +1,9 @@
+# The one caller of the local Quick Start demo (examples/quickstart_demo.py). Its grant
+# names a single tool, so every other tool of the same server is denied by default.
+name: agent-quickstart-demo
+client_id_env: MCPGW_AGENT_QUICKSTART_DEMO_CLIENT_ID   # set in docker/compose.quickstart.yaml
+owner: gateway-maintainers
+purpose: Local Quick Start demo, one allowed and one denied tool. Never used in a shared environment.
+grants:
+  - server: everything
+    tools: [echo]        # get-sum and the rest: mcpgw.tool_not_granted
