@@ -80,6 +80,16 @@ variable "github_subject_prefix" {
   type        = string
 }
 
+variable "workload_agents" {
+  description = "Agents with a managed identity of their own, e.g. agent-payment-hold (terraform output payment_hold_identity in a2a-gateway). Set in the git-ignored terraform.tfvars."
+  type = map(object({
+    client_id    = string
+    principal_id = string
+    roles        = list(string)
+  }))
+  default = {}
+}
+
 data "azuread_client_config" "current" {}
 
 data "azuread_user" "deployer" {
@@ -125,6 +135,7 @@ module "entra" {
       on_behalf_of = true
     }
   }
+  workload_agents = var.workload_agents
   # R2 (ADR 0016): users sign in through the host app; the deployer is the lab user.
   host_app_name     = "mcpgw-lab-host"
   user_access_roles = { "Mcp.Users.Lab" = "Lab users: servers whose manifests list this role" }

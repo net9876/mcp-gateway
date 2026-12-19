@@ -6,3 +6,8 @@ github_subject_prefix = "repo:<owner>@<owner-id>/<name>@<repo-id>"
 
 # Grafana Cloud OTLP endpoint (ADR 0013); leave out to keep export off.
 # otlp_endpoint = "https://otlp-gateway-<region>.grafana.net/otlp"
+
+# Agents that sign in with a managed identity (a2a-gateway: terraform output payment_hold_identity)
+# workload_agents = {
+#   agent-payment-hold = { client_id = "<client-id>", principal_id = "<object-id>", roles = ["Mcp.Tools.Invoke"] }
+# }

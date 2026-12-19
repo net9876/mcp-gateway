@@ -1,0 +1,11 @@
+# The payment-hold analyst behind A2A Gateway (net9876/a2a-gateway, ADR 0007 there): the first
+# agent that signs in with a managed identity instead of a client secret. It may call the two
+# read-only MiniBank servers and nothing else. The identity is created in A2A Gateway's
+# Terraform; its IDs come in through workload_agents (git-ignored terraform.tfvars).
+name: agent-payment-hold
+client_id_env: MCPGW_AGENT_PAYMENT_HOLD_CLIENT_ID
+owner: gateway-maintainers
+purpose: Explains MiniBank payment holds from the payment record and the hold policy.
+grants:
+  - server: minibank-mcp-l2
+  - server: minibank-policy-mcp

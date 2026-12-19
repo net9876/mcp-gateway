@@ -12,7 +12,10 @@ output "gateway_scope" {
 }
 
 output "agent_client_ids" {
-  value = { for k, a in azuread_application.agent : k => a.client_id }
+  value = merge(
+    { for k, a in azuread_application.agent : k => a.client_id },
+    { for k, a in var.workload_agents : k => a.client_id },
+  )
 }
 
 output "user_scope" {

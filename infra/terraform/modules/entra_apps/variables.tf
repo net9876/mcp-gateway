@@ -27,6 +27,22 @@ variable "agents" {
   }
 }
 
+variable "workload_agents" {
+  description = "Agents that sign in with an existing managed identity (no app registration, no secret), keyed by agent name. Only the app roles are assigned here."
+  type = map(object({
+    client_id    = string
+    principal_id = string
+    roles        = list(string)
+  }))
+  default = {}
+  validation {
+    condition = alltrue(flatten([
+      for a in values(var.workload_agents) : [for r in a.roles : contains(["Mcp.Tools.Read", "Mcp.Tools.Invoke"], r)]
+    ]))
+    error_message = "Workload agent roles must be Mcp.Tools.Read or Mcp.Tools.Invoke."
+  }
+}
+
 # --- Users (R2: IDN-005, IDN-007; ADR 0016) ----------------------------------------------
 
 variable "user_scope" {
