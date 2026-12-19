@@ -71,7 +71,14 @@ async def load_registry_from_db(
             client_id=client_id,
             owner=a.owner,
             purpose=a.purpose,
-            grants=tuple(Grant(g.server_alias, g.allow_destructive) for g in a.grants),
+            grants=tuple(
+                Grant(
+                    g.server_alias,
+                    g.allow_destructive,
+                    tuple(g.tools) if g.tools is not None else None,
+                )
+                for g in a.grants
+            ),
             on_behalf_of=a.on_behalf_of,
         )
     return reg

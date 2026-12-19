@@ -23,7 +23,7 @@ from sqlalchemy.orm import selectinload
 
 from mcpgw.audit.events import canonical_json
 from mcpgw.registry.manifest import DEFAULT_NAMESPACE, read_document
-from mcpgw.registry.static import UpstreamServer, load_registry, load_server
+from mcpgw.registry.static import Grant, UpstreamServer, grant_from, load_registry, load_server
 from mcpgw.store import models as m
 
 TRANSITIONS: Mapping[str, frozenset[str]] = {
@@ -112,7 +112,14 @@ def _agent_state(row: m.Agent) -> dict[str, Any]:
         "client_id": row.client_id,
         "client_id_env": row.client_id_env,
         "on_behalf_of": row.on_behalf_of,
-        "grants": {g.server_alias: {"allow_destructive": g.allow_destructive} for g in row.grants},
+        "grants": {
+            g.server_alias: Grant(
+                g.server_alias,
+                g.allow_destructive,
+                tuple(g.tools) if g.tools is not None else None,
+            ).to_doc()
+            for g in row.grants
+        },
     }
 
 
@@ -237,16 +244,14 @@ async def _apply_agents(session: AsyncSession, root: Path, actor: str, result: A
         doc = read_document(path)
         name = str(doc["name"])
         seen.add(name)
-        grants = {
-            str(g["server"]): bool(g.get("allow_destructive", False)) for g in doc.get("grants", [])
-        }
+        grants = {g.server: g for g in map(grant_from, doc.get("grants", []))}
         want = {
             "owner": str(doc["owner"]),
             "purpose": str(doc.get("purpose", "")),
             "client_id": doc.get("client_id"),
             "client_id_env": doc.get("client_id_env"),
             "on_behalf_of": bool(doc.get("on_behalf_of", False)),
-            "grants": {k: {"allow_destructive": v} for k, v in sorted(grants.items())},
+            "grants": {k: g.to_doc() for k, g in sorted(grants.items())},
         }
         row = rows.get(name)
         if row is not None and _agent_state(row) == want:
@@ -265,7 +270,12 @@ async def _apply_agents(session: AsyncSession, root: Path, actor: str, result: A
                 row.grants.clear()
                 await session.flush()  # delete before insert: (agent_id, server_alias) is unique
             row.grants.extend(
-                m.RoleGrant(server_alias=k, allow_destructive=v) for k, v in sorted(grants.items())
+                m.RoleGrant(
+                    server_alias=k,
+                    allow_destructive=g.allow_destructive,
+                    tools=list(g.tools) if g.tools is not None else None,
+                )
+                for k, g in sorted(grants.items())
             )
         await session.flush()
         audit(

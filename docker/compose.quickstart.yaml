@@ -1,0 +1,63 @@
+# Quick Start demo: gateway + OPA + PostgreSQL + the local server-everything, with a
+# registry of its own (examples/quickstart/registry) that holds one server and one agent.
+# No cloud account and no external MCP server: nothing here leaves this machine once the
+# images are built. Separate compose project, so `down -v` removes only the demo.
+#   uv run python scripts/dev_token.py init
+#   docker compose -f docker/compose.quickstart.yaml up --build --wait
+#   uv run python examples/quickstart_demo.py
+name: mcpgw-quickstart
+services:
+  gateway:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports: ["127.0.0.1:${MCPGW_QUICKSTART_PORT:-8080}:8080"]
+    environment:
+      MCPGW_ISSUER: https://dev.mcpgw.invalid/v2.0
+      MCPGW_TENANT_ID: dev
+      MCPGW_JWKS_FILE: /dev-keys/jwks.json
+      MCPGW_AUDIENCE: '["api://mcpgw-dev"]'
+      MCPGW_RESOURCE_URL: http://localhost:${MCPGW_QUICKSTART_PORT:-8080}/mcp
+      MCPGW_ALLOWED_HOSTS: '["localhost:*","127.0.0.1:*"]'
+      MCPGW_OPA_URL: http://opa:8181
+      MCPGW_REGISTRY_DIR: /app/registry-quickstart
+      MCPGW_AGENT_QUICKSTART_DEMO_CLIENT_ID: quickstart-demo
+      MCPGW_DATABASE_URL: postgresql+asyncpg://mcpgw:local-dev-only@postgres:5432/mcpgw
+    volumes:
+      - ../.dev:/dev-keys:ro
+      - ../examples/quickstart/registry:/app/registry-quickstart:ro
+    healthcheck:              # same check as the image, often enough for `up --wait`
+      test: ["CMD", "python", "-c", "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz').status==200 else 1)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      opa: {condition: service_started}
+      everything: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+  opa:
+    image: openpolicyagent/opa:1.23.2
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "--log-level=error", "/policies/mcpgw"]
+    volumes:
+      - ../policies:/policies:ro
+  everything:
+    build:
+      context: ..
+      dockerfile: docker/everything.Dockerfile
+    environment:
+      PORT: "80"        # examples/quickstart/registry/servers/everything.yaml
+    healthcheck:        # any HTTP answer means the server listens
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1/mcp').then(()=>process.exit(0),()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: mcpgw
+      POSTGRES_PASSWORD: local-dev-only
+      POSTGRES_DB: mcpgw
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mcpgw"]
+      interval: 3s
+      retries: 20

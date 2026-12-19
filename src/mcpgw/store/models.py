@@ -143,6 +143,8 @@ class RoleGrant(Base):
     agent_id: Mapped[int] = mapped_column(ForeignKey("agent.id", ondelete="CASCADE"))
     server_alias: Mapped[str] = mapped_column(String(40))
     allow_destructive: Mapped[bool] = mapped_column(default=False)
+    # AUZ-003: upstream tool names the grant covers; NULL = every tool of the server.
+    tools: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), default=None)
 
     agent: Mapped[Agent] = relationship(back_populates="grants")
 

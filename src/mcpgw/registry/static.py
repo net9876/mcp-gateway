@@ -83,6 +83,25 @@ def pick_remote(remotes: list[tuple[str, str]]) -> tuple[str, str] | None:
 class Grant:
     server: str
     allow_destructive: bool = False
+    # AUZ-003: upstream tool names the grant covers; None = every tool of the server.
+    tools: tuple[str, ...] | None = None
+
+    def to_doc(self) -> dict[str, Any]:
+        """The grant as policy data and audit state. ``tools`` only when restricted."""
+        doc: dict[str, Any] = {"allow_destructive": self.allow_destructive}
+        if self.tools is not None:
+            doc["tools"] = sorted(self.tools)
+        return doc
+
+
+def grant_from(doc: Mapping[str, Any]) -> Grant:
+    """One entry of an agent manifest's ``grants`` list."""
+    tools = doc.get("tools")
+    return Grant(
+        server=str(doc["server"]),
+        allow_destructive=bool(doc.get("allow_destructive", False)),
+        tools=tuple(sorted(str(t) for t in tools)) if tools is not None else None,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,9 +136,7 @@ class Registry:
                 a.name: {
                     "owner": a.owner,
                     "on_behalf_of": a.on_behalf_of,
-                    "grants": {
-                        g.server: {"allow_destructive": g.allow_destructive} for g in a.grants
-                    },
+                    "grants": {g.server: g.to_doc() for g in a.grants},
                 }
                 for a in self.agents_by_client_id.values()
             },
@@ -178,10 +195,7 @@ def _agent_from(doc: Mapping[str, Any], env: Mapping[str, str]) -> tuple[str, Ag
     client_id = doc.get("client_id") or env.get(str(doc.get("client_id_env", "")))
     if not client_id:
         return name, None
-    grants = tuple(
-        Grant(server=str(g["server"]), allow_destructive=bool(g.get("allow_destructive", False)))
-        for g in doc.get("grants", [])
-    )
+    grants = tuple(grant_from(g) for g in doc.get("grants", []))
     return name, Agent(
         name=name,
         client_id=str(client_id),

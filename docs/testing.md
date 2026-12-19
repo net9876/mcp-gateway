@@ -7,6 +7,10 @@
 | `docker run --rm -v "$PWD/policies:/p" openpolicyagent/opa:1.23.2 test /p -v` | Rego policy tests (or `opa test policies -v` with a local OPA). |
 | `uv run python scripts/gen_traceability.py` | Regenerates `docs/traceability.md`. |
 
+## Quick Start demo (Docker, no cloud account)
+
+`examples/quickstart_demo.py` against `docker/compose.quickstart.yaml` is the end-to-end check of one allowed call, one denied call and their audit records with the real OPA and server-everything; commands and expected output are in the README. Its logic runs in-process in `tests/unit/test_quickstart_demo.py`.
+
 ## Manual live test against Entra (M1 acceptance, "one manual live test")
 
 After the Entra apps exist (M1 Terraform `entra` module):

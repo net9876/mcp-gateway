@@ -41,7 +41,7 @@ def init() -> None:
     print(f"wrote {DEV / 'jwks.json'} and {DEV / 'key.pem'}")
 
 
-def token(client_id: str, roles: list[str]) -> str:
+def token(client_id: str, roles: list[str], ttl: int = 3600) -> str:
     key = serialization.load_pem_private_key((DEV / "key.pem").read_bytes(), password=None)
     now = int(time.time())
     claims = {
@@ -52,7 +52,7 @@ def token(client_id: str, roles: list[str]) -> str:
         "roles": roles,
         "iat": now,
         "nbf": now,
-        "exp": now + 3600,
+        "exp": now + ttl,
     }
     return jwt.encode(claims, key, algorithm="RS256", headers={"kid": KID})  # type: ignore[arg-type]
 
