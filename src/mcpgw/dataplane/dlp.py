@@ -104,40 +104,58 @@ def is_pan(match: str) -> bool:
 # Runs of digits separated by at most one space or dash, not part of a longer number.
 _DIGIT_RUN = re.compile(r"(?<!\d)\d+(?:[ -]\d+)*(?!\d)")
 _GROUP = re.compile(r"\d+")
-_CARD_FIRST = frozenset("23456")  # no card network starts with 0, 1, 7, 8 or 9
+_DOUBLED = (0, 2, 4, 6, 8, 1, 3, 5, 7, 9)
+# Card lengths by first digit, longest first (see _card_prefix); no network uses the others.
+_LENGTHS = {
+    "2": (16,),
+    "3": (19, 18, 17, 16, 15, 14),
+    "4": (19, 16, 13),
+    "5": (16,),
+    "6": (19, 18, 17, 16),
+}
 
 
 def _pan_spans(text: str) -> list[tuple[int, int]]:
-    """Card numbers inside digit runs. A run may hold more than the card ("4111 1111 1111
-    1111 0423"), so every window of whole groups is tried, longest first. A window holds
-    at most 19 digits, so the work is linear in the length of the run."""
+    """Card numbers inside digit runs, written with or without single spaces or dashes. A run
+    may hold more than the card ("4111 1111 1111 1111 0423"), so every window of whole groups
+    is tried, longest first. The Luhn sum of a window comes from prefix sums: a text
+    full of single digits must not stall the gateway."""
     spans: list[tuple[int, int]] = []
     for run in _DIGIT_RUN.finditer(text):
         if run.end() - run.start() < 13:
             continue
-        base = run.start()
-        groups = [
-            (base + g.start(), base + g.end(), g.group(0)) for g in _GROUP.finditer(run.group(0))
-        ]
-        i = 0
-        while i < len(groups):
-            if groups[i][2][0] not in _CARD_FIRST:
-                i += 1
+        digits = ""
+        begins: list[tuple[int, int]] = []  # (position in digits, position in text)
+        ends: dict[int, int] = {}
+        for g in _GROUP.finditer(text, run.start(), run.end()):
+            begins.append((len(digits), g.start()))
+            group = g.group()  # \d also matches other scripts' digits: read them as 0-9
+            digits += group if group.isascii() else "".join(str(int(ch)) for ch in group)
+            ends[len(digits)] = g.end()
+        if len(digits) < 13:
+            continue
+        # sums[p][i]: Luhn sum of digits[:i], doubling the digits whose index has parity p.
+        sums = ([0], [0])
+        for i, ch in enumerate(digits):
+            plain = ord(ch) - 48
+            sums[i % 2].append(sums[i % 2][-1] + _DOUBLED[plain])
+            sums[1 - i % 2].append(sums[1 - i % 2][-1] + plain)
+        done = 0
+        for first, start in begins:
+            if first < done:
                 continue
-            candidates: list[tuple[int, str]] = []
-            digits = ""
-            for j in range(i, len(groups)):
-                digits += groups[j][2]
-                if len(digits) > 19:
+            for length in _LENGTHS.get(digits[first], ()):
+                stop = first + length
+                if stop not in ends:
+                    continue
+                luhn = sums[stop % 2]  # the last digit, at stop - 1, is not doubled
+                if (luhn[stop] - luhn[first]) % 10:
+                    continue
+                window = digits[first:stop]
+                if len(set(window)) > 1 and _card_prefix(window):
+                    spans.append((start, ends[stop]))
+                    done = stop
                     break
-                if len(digits) >= 13:
-                    candidates.append((j, digits))
-            hit = next((j for j, d in reversed(candidates) if _is_card(d)), None)
-            if hit is None:
-                i += 1
-                continue
-            spans.append((groups[i][0], groups[hit][1]))
-            i = hit + 1
     return spans
 
 
