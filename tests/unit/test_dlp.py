@@ -95,6 +95,15 @@ def test_non_cards_ignored(text: str) -> None:
 
 
 @pytest.mark.req("SEC-010")
+def test_digits_of_other_scripts() -> None:
+    """Arabic-Indic and full-width digits are read as digits: no crash, and no way around."""
+    assert dlp.scan("\u0664" * 16 + ", " + "\u0967 " * 20).count == 0
+    for zero in (0x0660, 0xFF10):
+        card = "".join(chr(zero + int(ch)) for ch in VISA.replace(" ", ""))
+        assert dlp.redact(f"card {card}.")[0] == "card [REDACTED:pan]."
+
+
+@pytest.mark.req("SEC-010")
 def test_card_inside_a_longer_digit_run() -> None:
     redacted, found = dlp.redact(f"{VISA} 0423")
     assert found.rules == ["pan"]
@@ -159,6 +168,23 @@ def test_scan_time_stays_linear() -> None:
         t0 = time.perf_counter()
         dlp.scan(text)
         assert time.perf_counter() - t0 < 5.0
+
+
+@pytest.mark.req("SEC-010")
+def test_card_scan_cost_per_character() -> None:
+    """The worst text found for the card matcher costs about as much as digits that cannot
+    start a card. Checking each window digit by digit took ten times as much."""
+
+    def cost(unit: str) -> float:
+        text = unit * (200_000 // len(unit))
+        runs: list[float] = []
+        for _ in range(3):
+            t0 = time.process_time()
+            dlp.scan(text)
+            runs.append(time.process_time() - t0)
+        return min(runs)
+
+    assert cost("3 8 ") < 4 * cost("1 ")
 
 
 def test_actions_for_server() -> None:
