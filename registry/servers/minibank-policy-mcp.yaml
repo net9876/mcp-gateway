@@ -29,3 +29,7 @@ _meta:
     # From `mcpgw probe minibank-policy-mcp --pins` in the lab gateway, 2026-12-13.
     pinned_tools:
       get_hold_policy: 68d448bda547d3406846b189737a8879412cccd087a8c51cb629239b2c7d2b2f
+    # Scales to zero in the lab: a cold start took up to 26 s on 2026-12-22, default limit 30 s.
+    limits:
+      timeout_seconds: 60
+      list_timeout_seconds: 60

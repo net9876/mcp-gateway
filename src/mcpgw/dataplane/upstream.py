@@ -74,7 +74,11 @@ class UpstreamPool:
         return client
 
     @asynccontextmanager
-    async def session(self, server: UpstreamServer) -> AsyncIterator[Client]:
+    async def session(
+        self, server: UpstreamServer, *, reply_timeout: float | None = None
+    ) -> AsyncIterator[Client]:
+        """``reply_timeout``: longest wait for one reply; None = the gateway's default."""
+        wait = self._timeout if reply_timeout is None else reply_timeout
         if server.transport == "sse":
             # The SSE client owns (and closes) its HTTP client: one per connection,
             # built with the same egress allow-list, credential and headers.
@@ -88,7 +92,7 @@ class UpstreamPool:
             transport = sse_client(
                 server.url,
                 timeout=self._timeout,
-                sse_read_timeout=self._timeout,
+                sse_read_timeout=wait,
                 httpx_client_factory=factory,
             )
             mode = "legacy"
@@ -101,19 +105,23 @@ class UpstreamPool:
             transport,
             mode=mode,
             client_info=GATEWAY_CLIENT_INFO,
-            read_timeout_seconds=self._timeout,
+            read_timeout_seconds=wait,
             cache=None,
         ) as client:
             yield client
 
     async def list_tools(self, server: UpstreamServer) -> list[types.Tool]:
+        """A listing asks every server and waits for the slowest, so a long call timeout does
+        not apply here: a server that starts slowly sets ``limits.list_timeout_seconds``."""
+        limit = (server.limits or {}).get("list_timeout_seconds")
+        wait = float(limit) if limit is not None else None
         lock = self._locks.setdefault(server.alias, anyio.Lock())
         async with lock:
             cached = self._tools.get(server.alias)
             if cached and self._clock() - cached[0] < self._ttl:
                 return cached[1]
             tools: list[types.Tool] = []
-            async with self.session(server) as client:
+            async with self.session(server, reply_timeout=wait) as client:
                 cursor: str | None = None
                 for _ in range(MAX_LIST_PAGES):
                     page = await client.list_tools(cursor=cursor)
@@ -125,12 +133,17 @@ class UpstreamPool:
             return tools
 
     async def call_tool(
-        self, server: UpstreamServer, tool: str, arguments: dict[str, Any] | None
+        self,
+        server: UpstreamServer,
+        tool: str,
+        arguments: dict[str, Any] | None,
+        *,
+        reply_timeout: float | None = None,
     ) -> types.CallToolResult:
         # PROTO-017: the SDK puts the trace context in _meta; the egress client's request
         # hook puts it in the HTTP headers.
         try:
-            async with self.session(server) as client:
+            async with self.session(server, reply_timeout=reply_timeout) as client:
                 return await client.call_tool(tool, arguments)
         except BaseExceptionGroup as group:
             raise _single_error(group) from group

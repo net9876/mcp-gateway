@@ -13,7 +13,8 @@ import pytest
 from mcp.shared.exceptions import MCPError
 
 from mcpgw.dataplane.limits import Rate, effective, json_depth
-from mcpgw.registry.static import Registry
+from mcpgw.dataplane.upstream import UpstreamPool
+from mcpgw.registry.static import Registry, UpstreamServer
 from tests.conftest import Issuer, make_registry, make_upstream, running_gateway
 
 pytestmark = pytest.mark.anyio
@@ -174,3 +175,37 @@ async def test_per_tool_timeout(issuer: Issuer) -> None:
             await c.call_tool("mslearn.slow", {"seconds": 0})
         statuses = [e.upstream_status for e in gw.audit.events if e.method == "tools/call"]
         assert statuses == ["timeout", "ok"]
+
+
+@pytest.mark.req("POL-006")
+async def test_a_longer_server_timeout_holds_beyond_the_gateway_default(issuer: Issuer) -> None:
+    """The gateway-wide timeout must not cut a call its manifest allows to run longer."""
+    reg = registry_with_limits({"timeout_seconds": 10})
+    async with running_gateway(issuer, registry=reg, upstream_timeout_seconds=0.3) as gw:
+        async with gw.client(issuer.token()) as c:
+            await c.call_tool("mslearn.slow", {"seconds": 0.8})
+        assert [e.upstream_status for e in gw.audit.events if e.method == "tools/call"] == ["ok"]
+
+
+@pytest.mark.req("POL-006")
+async def test_listing_has_its_own_timeout(issuer: Issuer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A long call timeout must not hold up every tools/list; a slow starter opts in."""
+    waits: list[float | None] = []
+    real = UpstreamPool.session
+
+    def session(
+        self: UpstreamPool, server: UpstreamServer, *, reply_timeout: float | None = None
+    ) -> Any:
+        waits.append(reply_timeout)
+        return real(self, server, reply_timeout=reply_timeout)
+
+    monkeypatch.setattr(UpstreamPool, "session", session)
+    for limits, expected in (
+        ({"timeout_seconds": 90}, None),
+        ({"timeout_seconds": 90, "list_timeout_seconds": 60}, 60.0),
+    ):
+        waits.clear()
+        async with running_gateway(issuer, registry=registry_with_limits(limits)) as gw:
+            async with gw.client(issuer.token()) as c:
+                assert (await c.list_tools()).tools
+        assert waits and set(waits) == {expected}

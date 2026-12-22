@@ -20,3 +20,8 @@ M3 adds more upstream servers. Agents need one aggregated endpoint and, for clie
 - Limits are **per replica** in M3: with N replicas an agent can reach N times a limit. A shared store (Redis or the database) is needed before limits are a cost control rather than a safety net; that belongs with M5/M6.
 - The response size is checked after the upstream answered, so it protects the agent and the audit pipeline, not the upstream. Streaming bodies are counted before the MCP app sees them.
 - Per-agent budgets (calls per task or day) from POL-005 are not implemented yet.
+
+## Update 2026-12-22: timeouts per server
+
+- A manifest's `timeout_seconds` now also sets the wait for the upstream's reply. Before, the gateway-wide 30 seconds always applied there, so a higher value (`deepwiki`: 90) had no effect.
+- `limits.list_timeout_seconds` sets the wait when listing a server's tools (default: the gateway-wide timeout). It is separate because every `tools/list` waits for the slowest server. Both MiniBank servers use 60: they scale to zero, and a cold start took up to 26 seconds.

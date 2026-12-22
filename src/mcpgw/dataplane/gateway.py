@@ -962,7 +962,10 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 ):
                     try:
                         result = await deps.upstreams.call_tool(
-                            server, upstream_tool, params.arguments
+                            server,
+                            upstream_tool,
+                            params.arguments,
+                            reply_timeout=tool_limits.timeout_seconds,
                         )
                     finally:
                         _add_time("upstream", t0, span=False)

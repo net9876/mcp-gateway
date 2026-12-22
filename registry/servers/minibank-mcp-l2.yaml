@@ -32,3 +32,7 @@ _meta:
     # the lab gateway, 2026-12-13. Evidence: docs/onboarding/evidence/minibank-mcp-l2.json
     pinned_tools:
       get_payment: 94e29e406433cf7eca348b4ed71d7689bb20bb5a7c7e5fe0958dae0e0c1b59c9
+    # Scales to zero in the lab: a cold start took up to 26 s on 2026-12-22, default limit 30 s.
+    limits:
+      timeout_seconds: 60
+      list_timeout_seconds: 60
