@@ -82,6 +82,12 @@ class Settings(BaseSettings):
         default=True,
         description="With a database: migrate and apply registry/ at start-up (DEC-08 rebuild).",
     )
+    registry_release: int = Field(
+        default=0,
+        ge=0,
+        description="Order of the registry in this image: the commit time, set by the image "
+        "build. A lower release than the database has seen is not applied (ADR 0017).",
+    )
     registry_refresh_seconds: float = Field(
         default=10.0, description="How often replicas poll the registry generation (REG-010)."
     )

@@ -180,12 +180,14 @@ class AdminAudit(Base):
 
 
 class RegistryState(Base):
-    """Single row; ``generation`` increases on every change so replicas can poll it."""
+    """Single row; ``generation`` increases on every change so replicas can poll it.
+    ``release`` is the newest registry release applied at start-up (ADR 0017)."""
 
     __tablename__ = "registry_state"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     generation: Mapped[int] = mapped_column(default=0)
+    release: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

@@ -23,7 +23,7 @@ terraform "-chdir=$TfDir" apply '-input=false' @approve `
   '-target=module.lab.azurerm_container_registry.this' "-var=image_tag=$ImageTag"
 $acr = az acr list --query "[?tags.component=='mcp-gateway' && starts_with(name, 'acrmcpgw')].name | [0]" -o tsv
 if (-not $acr) { throw 'gateway container registry not found' }
-az acr build -r $acr -t "mcpgw:$ImageTag" -f docker/Dockerfile $Root --no-logs -o none
+az acr build -r $acr -t "mcpgw:$ImageTag" --build-arg "REGISTRY_RELEASE=$(git -C $Root log -1 --format=%ct)" -f docker/Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-opa:$ImageTag" -f docker/opa.Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-stdio-everything:$ImageTag" -f docker/stdio-host.Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-everything:$ImageTag" -f docker/everything.Dockerfile $Root --no-logs -o none
