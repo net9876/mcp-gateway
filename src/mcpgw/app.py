@@ -398,6 +398,7 @@ def create_app(
                 registry=lambda: holder.current,
                 audit=audit_sink,
                 registry_dir=settings.registry_dir,
+                registry_release=settings.registry_release,
                 namespace=settings.governance_namespace,
                 refresh=refresh,
             )
@@ -419,7 +420,10 @@ def create_app(
         if engine is not None:
             if settings.apply_on_start:
                 await bootstrap(
-                    engine, settings.registry_dir, namespace=settings.governance_namespace
+                    engine,
+                    settings.registry_dir,
+                    namespace=settings.governance_namespace,
+                    release=settings.registry_release,
                 )
             await refresh()  # serve the database registry from the first request
         else:

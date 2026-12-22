@@ -27,16 +27,23 @@ BOOTSTRAP_LOCK = 0x6D637067  # "mcpg"
 
 
 async def bootstrap(
-    engine: AsyncEngine, root: Path, *, namespace: str, actor: str = "gateway:startup"
+    engine: AsyncEngine,
+    root: Path,
+    *,
+    namespace: str,
+    actor: str = "gateway:startup",
+    release: int = 0,
 ) -> ApplyResult:
     async with engine.begin() as conn:
         if conn.dialect.name == "postgresql":
             await conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": BOOTSTRAP_LOCK})
         await conn.run_sync(run_migrations)
         session = AsyncSession(bind=conn, expire_on_commit=False)
-        result = await apply_all(session, root, actor=actor, namespace=namespace)
+        result = await apply_all(session, root, actor=actor, namespace=namespace, release=release)
         await session.flush()
         await session.close()
+    if result.skipped:
+        log.warning("registry not applied at start-up: %s", result.skipped)
     for change in result.changes:
         log.info("registry bootstrap: %s", change)
     return result

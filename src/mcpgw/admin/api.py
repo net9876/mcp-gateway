@@ -45,6 +45,7 @@ class AdminDeps:
     registry: Callable[[], Registry]
     audit: AuditSink
     registry_dir: Path
+    registry_release: int
     namespace: str
     refresh: Callable[[], Awaitable[Any]]
 
@@ -163,13 +164,20 @@ def admin_routes(deps: AdminDeps) -> list[Route]:
         dry_run = bool(body.get("dry_run", False))
         async with deps.sessions() as s, s.begin():
             result = await apply_all(
-                s, deps.registry_dir, actor=f"agent:{p.subject}", namespace=deps.namespace
+                s,
+                deps.registry_dir,
+                actor=f"agent:{p.subject}",
+                namespace=deps.namespace,
+                release=deps.registry_release,
             )
             if dry_run:
                 await s.rollback()
         if not dry_run:
             await deps.refresh()
-        return JSONResponse({"dry_run": dry_run, "changes": result.changes})
+        out: dict[str, Any] = {"dry_run": dry_run, "changes": result.changes}
+        if result.skipped:
+            out["skipped"] = result.skipped
+        return JSONResponse(out)
 
     return [
         Route("/admin/v1/servers", guarded("servers.list", servers), methods=["GET"]),
