@@ -70,6 +70,14 @@ def aliases(root: Path) -> set[str]:
     return {gov(yaml.safe_load(f.read_text()))["alias"] for f in (root / "servers").glob("*.yaml")}
 
 
+def grants(root: Path, *servers: str) -> None:
+    """Give agent-sample-lab exactly these servers."""
+    edit(
+        root / "agents" / "agent-sample-lab.yaml",
+        lambda d: d.update(grants=[{"server": s} for s in servers]),
+    )
+
+
 def gov(doc: dict[str, Any]) -> dict[str, Any]:
     return doc["_meta"]["io.github.net9876.mcpgw/gateway"]
 
@@ -245,6 +253,68 @@ async def test_bootstrap_migrates_and_rebuilds_from_git(tmp_path: Path) -> None:
     await engine.dispose()
     assert first.changed and not again.changed
     assert set(reg.servers) == aliases(ROOT / "registry")
+
+
+@pytest.mark.req("REG-010")
+async def test_an_older_image_does_not_roll_the_registry_back(
+    tmp_path: Path, registry_copy: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR 0017: the old revision wakes up in the middle of a rollout."""
+    from mcpgw.store.sync import bootstrap
+
+    ns = "io.github.net9876.mcpgw/gateway"
+    grants(registry_copy, "mslearn", "minibank-policy-mcp")
+    old = tmp_path / "old"
+    shutil.copytree(registry_copy, old)
+    (old / "servers" / "everything.yaml").unlink()  # added by the new image
+    grants(registry_copy, "mslearn")  # narrowed by the new image
+
+    engine = make_engine(_url(tmp_path))
+    await _reset(engine)
+    await bootstrap(engine, old, namespace=ns, release=100)
+    assert (await bootstrap(engine, registry_copy, namespace=ns, release=200)).changed
+    db = sessionmaker(engine)
+    audits, gen = await count(db, m.AdminAudit), await _gen(db)
+
+    late = await bootstrap(engine, old, namespace=ns, release=100)
+    assert late.skipped and not late.changed
+    assert "registry not applied at start-up" in caplog.text
+    assert (await count(db, m.AdminAudit), await _gen(db)) == (audits, gen)
+    async with db() as s:
+        reg = await load_registry_from_db(s, ENV)
+    assert "everything" in reg.servers
+    assert [g.server for g in reg.agents_by_client_id["a"].grants] == ["mslearn"]
+
+    again = await bootstrap(engine, registry_copy, namespace=ns, release=200)  # a restart
+    assert not again.changed and not again.skipped
+    await engine.dispose()
+
+
+@pytest.mark.req("LIFE-001")
+async def test_retired_by_absence_comes_back_retired_by_manifest_does_not(
+    db: async_sessionmaker[AsyncSession], registry_copy: Path
+) -> None:
+    grants(registry_copy, "mslearn")
+    await apply(db, registry_copy)
+    path = registry_copy / "servers" / "everything.yaml"
+    manifest = path.read_text()
+    path.unlink()
+    assert await apply(db, registry_copy) == ["server everything: retired (manifest removed)"]
+    path.write_text(manifest)
+    assert await apply(db, registry_copy) == ["server everything: retired -> sandbox"]
+    async with db() as s:
+        actions = (
+            await s.scalars(select(m.AdminAudit.action).where(m.AdminAudit.target == "everything"))
+        ).all()
+    assert actions[-1] == "server.restore"
+
+    edit(path, lambda d: gov(d).update(lifecycle="retired"))
+    assert await apply(db, registry_copy) == ["server everything: sandbox -> retired"]
+    path.unlink()
+    assert await apply(db, registry_copy) == []  # retired already: its absence changes nothing
+    path.write_text(manifest)
+    with pytest.raises(ApplyError, match="retired -> sandbox is not allowed"):
+        await apply(db, registry_copy)
 
 
 async def test_entra_database_password() -> None:

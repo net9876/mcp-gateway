@@ -48,7 +48,9 @@ jobs:
                      mcpgw-everything:docker/everything.Dockerfile \
                      mcpgw-minibank-mcp-l2:docker/minibank-mcp-l2.Dockerfile \
                      mcpgw-minibank-policy-mcp:docker/minibank-policy-mcp.Dockerfile; do
-            az acr build -r "$ACR" -t "${img%%:*}:$TAG" -f "${img#*:}" . --no-logs -o none
+            # Only the gateway image carries the registry and its release (ADR 0017).
+            args=(); [ "${img%%:*}" != mcpgw ] || args=(--build-arg "REGISTRY_RELEASE=$(git log -1 --format=%ct)")
+            az acr build -r "$ACR" -t "${img%%:*}:$TAG" "${args[@]}" -f "${img#*:}" . --no-logs -o none
           done
       - name: sign images (cosign keyless)
         run: |
@@ -92,6 +94,19 @@ jobs:
             --container-name export --image "${mcpgw}" -o none
       - name: smoke test
         run: |
+          # Until the switch the old revision answers: wait for the new one to be the only one.
+          for app in ca-mcpgw-dataplane ca-mcpgw-controlplane; do
+            running="$(az containerapp show -g "$RG" -n "$app" --query "properties.template.containers[?name=='gateway'].image | [0]" -o tsv)"
+            test "$running" = "${mcpgw}" || { echo "$app does not run the new image"; exit 1; }
+            switched=""
+            for _ in $(seq 1 30); do
+              read -r latest ready <<< "$(az containerapp show -g "$RG" -n "$app" --query '[properties.latestRevisionName, properties.latestReadyRevisionName]' -o tsv | tr '\n' ' ')"
+              active="$(az containerapp revision list -g "$RG" -n "$app" --query '[?properties.active].name' -o tsv)"
+              if [ "$latest" = "$ready" ] && [ "$active" = "$latest" ]; then switched=1; break; fi
+              sleep 10
+            done
+            test -n "$switched" || { echo "revision $latest did not take over (ready: $ready)"; exit 1; }
+          done
           fqdn="$(az containerapp show -g "$RG" -n ca-mcpgw-dataplane --query properties.configuration.ingress.fqdn -o tsv)"
           for i in $(seq 1 30); do
             curl -fsS "https://$fqdn/healthz" && break

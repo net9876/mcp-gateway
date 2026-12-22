@@ -5,7 +5,10 @@
 - Atomic: the whole apply is one transaction; any refused change aborts all of it.
 - Lifecycle (LIFE-001): a server may only move along the allowed transitions. A server
   that is new to the database (first apply, or a rebuild after destroy, DEC-08) may start
-  in any state. A manifest removed from Git retires its server; the record is kept.
+  in any state. A manifest removed from Git retires its server; the record is kept, and
+  the server comes back when a manifest names it again.
+- Ordered (ADR 0017): a registry with a lower ``release`` than the database has seen is not
+  applied, so an old revision that wakes up during a rollout cannot undo the new one.
 - Every change is written to ``admin_audit`` with before/after state (AUD-002).
 """
 
@@ -36,6 +39,16 @@ TRANSITIONS: Mapping[str, frozenset[str]] = {
 }
 
 
+# What apply writes about a server's own record (suspensions have other actions).
+_SERVER_ACTIONS = (
+    "server.create",
+    "server.update",
+    "server.lifecycle",
+    "server.retire",
+    "server.restore",
+)
+
+
 class ApplyError(ValueError):
     pass
 
@@ -43,6 +56,8 @@ class ApplyError(ValueError):
 @dataclass
 class ApplyResult:
     changes: list[str] = field(default_factory=list[str])
+    skipped: str | None = None
+    """Why nothing was applied: the database holds a newer registry release."""
 
     @property
     def changed(self) -> bool:
@@ -139,21 +154,53 @@ async def bump_generation(session: AsyncSession) -> int:
     return state.generation
 
 
+async def _claim_release(session: AsyncSession, release: int) -> int | None:
+    """Record ``release`` as applied. Returns the newer release if there is one."""
+    state = await session.get(m.RegistryState, 1, with_for_update=True)
+    if state is None:
+        session.add(m.RegistryState(id=1, generation=0, release=release))
+        await session.flush()
+        return None
+    if release < state.release:
+        return state.release
+    state.release = release
+    return None
+
+
 async def apply_all(
     session: AsyncSession,
     root: Path,
     *,
     actor: str,
     namespace: str = DEFAULT_NAMESPACE,
+    release: int | None = None,
 ) -> ApplyResult:
-    """Apply every manifest under ``root``. The caller owns the transaction."""
+    """Apply every manifest under ``root``. The caller owns the transaction. With a
+    ``release``, an older registry than the last one applied changes nothing; without one
+    (an operator at the CLI) the order is not checked."""
     load_registry(root, env={}, namespace=namespace)  # full validation incl. cross-file
+    if release is not None and (newer := await _claim_release(session, release)) is not None:
+        return ApplyResult(
+            skipped=f"registry release {release} is older than {newer}, the last one applied"
+        )
     result = ApplyResult()
     await _apply_servers(session, root, actor, namespace, result)
     await _apply_agents(session, root, actor, result)
     if result.changed:
         await bump_generation(session)
     return result
+
+
+async def _retired_by_absence(session: AsyncSession, alias: str) -> bool:
+    """Whether the server was retired because its manifest was missing, not by a manifest
+    that says ``lifecycle: retired``. The admin audit tells the two apart."""
+    last = await session.scalar(
+        select(m.AdminAudit.action)
+        .where(m.AdminAudit.target == alias, m.AdminAudit.action.in_(_SERVER_ACTIONS))
+        .order_by(m.AdminAudit.id.desc())
+        .limit(1)
+    )
+    return last == "server.retire"
 
 
 async def _apply_servers(
@@ -187,7 +234,10 @@ async def _apply_servers(
         current = {k: getattr(row, k) for k in want}
         if current == want and [(e.transport, e.url) for e in row.endpoints] == endpoints:
             continue
-        if row.lifecycle != s.state and s.state not in TRANSITIONS[row.lifecycle]:
+        restored = row.lifecycle == "retired" != s.state and await _retired_by_absence(
+            session, s.alias
+        )
+        if not restored and row.lifecycle != s.state and s.state not in TRANSITIONS[row.lifecycle]:
             raise ApplyError(
                 f"server {s.alias}: lifecycle {row.lifecycle} -> {s.state} is not allowed "
                 f"(allowed: {', '.join(sorted(TRANSITIONS[row.lifecycle])) or 'none'})"
@@ -204,11 +254,16 @@ async def _apply_servers(
         await session.flush()
         if hash_changed:
             session.add(_version(row))
-        action = "server.lifecycle" if before["lifecycle"] != s.state else "server.update"
+        if restored:
+            action = "server.restore"
+        elif before["lifecycle"] != s.state:
+            action = "server.lifecycle"
+        else:
+            action = "server.update"
         audit(session, actor, action, s.alias, before, _server_state(row))
         result.changes.append(
             f"server {s.alias}: {before['lifecycle']} -> {s.state}"
-            if action == "server.lifecycle"
+            if action != "server.update"
             else f"server {s.alias}: updated"
         )
     for alias, row in rows.items():

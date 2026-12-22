@@ -16,6 +16,9 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY --from=build /app/src /app/src
 COPY registry /app/registry
+# Commit time of the source: an older image never rolls the registry back (ADR 0017).
+ARG REGISTRY_RELEASE=0
+ENV MCPGW_REGISTRY_RELEASE=$REGISTRY_RELEASE
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 MCPGW_REGISTRY_DIR=/app/registry
 USER 10001
 EXPOSE 8080
