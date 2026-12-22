@@ -148,7 +148,14 @@
         "timeout_seconds": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 600
+          "maximum": 600,
+          "description": "Longest tools/call to this server; a tool may set its own."
+        },
+        "list_timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 120,
+          "description": "Longest wait for a reply when listing this server's tools. Every tools/list waits for the slowest server: raise it only for one that starts slowly."
         },
         "max_request_bytes": {
           "type": "integer",
