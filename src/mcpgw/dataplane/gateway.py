@@ -27,6 +27,7 @@ from mcp_types.jsonrpc import MISSING_REQUIRED_CLIENT_CAPABILITY
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from mcpgw.audit.events import AuditEvent, AuditSink, argument_hash
+from mcpgw.credentials.obo import CallCredential, DelegatedTokens, ExchangeError, Subject
 from mcpgw.dataplane import dlp, pins, toolscan, tracing
 from mcpgw.dataplane.admission import (
     AdmissionStore,
@@ -40,6 +41,8 @@ from mcpgw.dataplane.egress import HttpOutcome, observe_http
 from mcpgw.dataplane.limits import GatewayLimits, Rate, effective, json_depth, json_size
 from mcpgw.dataplane.metrics import TrafficMetrics
 from mcpgw.dataplane.upstream import UpstreamPool
+from mcpgw.identity.delegation import HEADER as DELEGATION_HEADER
+from mcpgw.identity.delegation import Delegation, DelegationError, DelegationVerifier
 from mcpgw.identity.tokens import Principal, principal_from
 from mcpgw.policy.pdp import SHADOW_UNAVAILABLE, Decision, PolicyDecisionPoint
 from mcpgw.registry.static import Registry, UpstreamServer
@@ -82,6 +85,9 @@ class GatewayDeps:
         default_factory=set[tuple[str, str, str]]
     )
     dlp_actions: dlp.DlpActions = field(default_factory=dlp.DlpActions)  # SEC-010 defaults
+    # ADR 0018. None = not configured: whatever needs it is refused.
+    delegations: DelegationVerifier | None = None
+    user_tokens: DelegatedTokens | None = None
 
 
 # Per-request record (NFR-PERF-001, OBS-002): stages add milliseconds here while a request
@@ -141,6 +147,9 @@ def _label(*, server: str | None = None, tool: str | None = None) -> None:
             timing.tool = tool
 
 
+DELEGATION = "mcpgw.delegation"  # ADR 0018
+DELEGATION_LIMIT = "mcpgw.delegation_limit"
+USER_REQUIRED = "mcpgw.user_required"
 SUSPENDED = "mcpgw.suspended"
 RATE_LIMITED = "mcpgw.rate_limited"
 QUOTA_EXCEEDED = "mcpgw.quota_exceeded"
@@ -324,6 +333,47 @@ def _policy_input(
     }
 
 
+def _identity_detail(principal: Principal, delegation: Delegation | None) -> dict[str, Any]:
+    """Who and through what, for correlated audit. IDs only: no tokens, no content."""
+    detail: dict[str, Any] = {}
+    if principal.tenant_id is not None:
+        detail["tenant"] = principal.tenant_id
+    if delegation is not None:
+        detail["origin"] = delegation.origin
+        detail["chain"] = delegation.chain
+    return detail
+
+
+def _subject(principal: Principal) -> Subject:
+    """The caller as an on-behalf-of subject; fails closed when anything is missing."""
+    token = get_access_token()
+    if (
+        token is None
+        or token.expires_at is None
+        or principal.user_id is None
+        or not principal.tenant_id
+    ):
+        raise ExchangeError("no_user")
+    return Subject(
+        tenant_id=principal.tenant_id,
+        user_id=principal.user_id,
+        actor=principal.client_id,
+        expires_at=float(token.expires_at),
+        assertion=token.token,
+    )
+
+
+def _identity_limit(
+    principal: Principal, delegation: Delegation | None, server: UpstreamServer, tool: str
+) -> tuple[str, str] | None:
+    """What the call's own identity context rules out before policy (ADR 0018)."""
+    if server.user_identity and principal.user_id is None:
+        return USER_REQUIRED, "this server is only for a signed-in user"
+    if delegation is not None and not delegation.allows(server.alias, tool):
+        return DELEGATION_LIMIT, "the tool is outside the limits of this delegation"
+    return None
+
+
 def _is_destructive(server: UpstreamServer, tool: types.Tool | None, name: str) -> bool:
     """Manifest-declared destructive tools, plus upstream hints that say so.
 
@@ -395,6 +445,50 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             tool=None,
         )
         return principal
+
+    def delegation_for(
+        method: str, ctx: ServerRequestContext[Any], principal: Principal
+    ) -> Delegation | None:
+        """The verified limits this request inherited. A bad assertion is refused even when
+        none is required: ignoring it would widen what the caller was given."""
+        request: Any = ctx.request
+        values = request.headers.getlist(DELEGATION_HEADER) if request is not None else []
+        required = principal.agent is not None and principal.agent.requires_delegation
+        code: str | None = None
+        if required and principal.user_id is None:
+            code = "delegation_user_missing"  # never downgraded to the agent's own rights
+        elif not values:
+            code = "delegation_missing" if required else None
+        elif len(values) > 1:
+            code = "delegation_invalid"
+        elif deps.delegations is None:
+            code = "delegation_untrusted"
+        else:
+            try:
+                return deps.delegations.verify(values[0], principal)
+            except DelegationError as exc:
+                code = exc.code
+        if code is None:
+            return None
+        _mark("deny", code)
+        deps.audit.emit(
+            AuditEvent(
+                method=method,
+                decision="deny",
+                request_id=_request_id(ctx),
+                trace_id=_trace_id(ctx),
+                agent_id=principal.client_id,
+                agent_name=principal.agent_name,
+                user_id=principal.user_id,
+                policy_id=DELEGATION,
+                error_code=code,
+            )
+        )
+        raise MCPError(
+            ERR_FORBIDDEN,
+            f"Denied by policy {DELEGATION}: no valid delegation for this request",
+            data={"policy_id": DELEGATION, "reason": code, "request_id": _request_id(ctx)},
+        )
 
     async def admit(
         method: str,
@@ -579,6 +673,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         scoped = endpoint_scope(ctx)
         _label(server=scoped if scoped is None or scoped in reg.servers else "(unknown)")
         principal = await require_principal("tools/list", ctx)
+        delegation = delegation_for("tools/list", ctx, principal)
         rid = _request_id(ctx)
         servers = (
             ([reg.servers[scoped]] if scoped in reg.servers else [])
@@ -617,6 +712,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 (server, t)
                 for t in pinned_tools(deps, server, tools)
                 if not reg.suspended("tool", f"{server.alias}.{t.name}")
+                and _identity_limit(principal, delegation, server, t.name) is None
             )
 
         decisions = await deps.pdp.decide_batch(
@@ -686,6 +782,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     **({"upstream_errors": upstream_errors} if upstream_errors else {}),
                     **({"output_schemas_dropped": dropped} if dropped else {}),
                     **({"shadow": shadow} if shadow else {}),
+                    **_identity_detail(principal, delegation),
                 },
             )
         )
@@ -717,6 +814,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             ),
         )
         principal = await require_principal("tools/call", ctx)
+        delegation = delegation_for("tools/call", ctx, principal)
         rid = _request_id(ctx)
         event = AuditEvent(
             method="tools/call",
@@ -730,6 +828,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             tool=upstream_tool or exposed,
             argument_hash=argument_hash(params.arguments),
         )
+        event.detail.update(_identity_detail(principal, delegation))
 
         def finish(decision: str, **kw: Any) -> None:
             event.decision = decision
@@ -764,6 +863,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 f"Denied by policy {SUSPENDED}: {what} is suspended",
                 data={"policy_id": SUSPENDED, "reason": f"{what} is suspended", "request_id": rid},
             )
+
+        # ADR 0018: inherited limits and user-only servers, before anything is fetched.
+        limited = _identity_limit(principal, delegation, server, upstream_tool)
+        if limited is not None:
+            refuse(ERR_FORBIDDEN, *limited)
 
         # Limits that apply to this tool (manifest values tighten gateway defaults).
         server_rate, tool_limits = effective(
@@ -886,6 +990,29 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                 },
             )
 
+        # ADR 0018: exchange the user's token after the allow, so a denied call never asks
+        # Entra for one. A failure ends the call; there is no app-only fallback.
+        credential: CallCredential | None = None
+        if server.user_identity:
+            scope = (server.credential or {}).get("scope", "")
+            t0 = time.perf_counter()
+            try:
+                if deps.user_tokens is None:
+                    raise ExchangeError("not_configured")
+                user_tokens, subject = deps.user_tokens, _subject(principal)
+                token = await user_tokens.get(subject, scope)
+            except ExchangeError as exc:
+                event.detail["exchange"] = exc.code
+                finish("error", policy_id=decision.policy_id, error_code="user_token_unavailable")
+                raise MCPError(
+                    ERR_UNAVAILABLE,
+                    f"No user token for upstream server '{alias}'",
+                    data={"reason": exc.code, "request_id": rid},
+                ) from None
+            finally:
+                _add_time("exchange", t0)
+            credential = CallCredential(token, lambda: user_tokens.drop(subject, scope))
+
         # POL-005 / POL-010 / POL-011: admission runs only after an allow, so a denied call
         # never uses up quota; all scopes are checked and debited together.
         destructive = _is_destructive(server, tool_def, upstream_tool)
@@ -966,6 +1093,7 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                             upstream_tool,
                             params.arguments,
                             reply_timeout=tool_limits.timeout_seconds,
+                            credential=credential,
                         )
                     finally:
                         _add_time("upstream", t0, span=False)

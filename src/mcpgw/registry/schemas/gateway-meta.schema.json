@@ -211,7 +211,8 @@
           "enum": [
             "none",
             "bearer",
-            "api-key"
+            "api-key",
+            "obo"
           ]
         },
         "secret": {
@@ -221,9 +222,37 @@
         "header": {
           "type": "string",
           "pattern": "^[A-Za-z0-9-]{1,64}$"
+        },
+        "scope": {
+          "type": "string",
+          "pattern": "^api://[A-Za-z0-9._/-]{1,200}$",
+          "description": "Mode obo (ADR 0018): the upstream's delegated scope. The gateway exchanges the user's token for one with this scope; the upstream decides on the user."
         }
       },
       "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "obo"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "scope"
+            ],
+            "properties": {
+              "secret": false,
+              "header": false
+            }
+          },
+          "else": {
+            "properties": {
+              "scope": false
+            }
+          }
+        },
         {
           "if": {
             "properties": {

@@ -27,7 +27,9 @@ az acr build -r $acr -t "mcpgw:$ImageTag" --build-arg "REGISTRY_RELEASE=$(git -C
 az acr build -r $acr -t "mcpgw-opa:$ImageTag" -f docker/opa.Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-stdio-everything:$ImageTag" -f docker/stdio-host.Dockerfile $Root --no-logs -o none
 az acr build -r $acr -t "mcpgw-everything:$ImageTag" -f docker/everything.Dockerfile $Root --no-logs -o none
-foreach ($s in 'minibank-mcp-l2', 'minibank-policy-mcp') {  # M6g: internal servers (servers/)
+$servers = @('minibank-mcp-l2', 'minibank-policy-mcp')  # M6g: internal servers (servers/)
+if (Select-String -Path (Join-Path $TfDir 'terraform.tfvars') -Pattern '^\s*user_identity\s*=' -Quiet) { $servers += 'minibank-payments' }  # ADR 0018
+foreach ($s in $servers) {
   az acr build -r $acr -t "mcpgw-${s}:$ImageTag" -f "docker/$s.Dockerfile" $Root --no-logs -o none
 }
 
@@ -57,7 +59,7 @@ az containerapp update -g $lab.resource_group -n $lab.dataplane_app --container-
 az containerapp update -g $lab.resource_group -n $lab.controlplane_app --container-name gateway --image "$server/mcpgw:$ImageTag" -o none
 az containerapp update -g $lab.resource_group -n everything-stdio --container-name stdio-host --image "$server/mcpgw-stdio-everything:$ImageTag" -o none
 az containerapp update -g $lab.resource_group -n everything --container-name everything --image "$server/mcpgw-everything:$ImageTag" -o none
-foreach ($s in 'minibank-mcp-l2', 'minibank-policy-mcp') {
+foreach ($s in $servers) {
   az containerapp update -g $lab.resource_group -n "mcpgw-$s" --container-name server --image "$server/mcpgw-${s}:$ImageTag" -o none
 }
 az containerapp job update -g $lab.resource_group -n $lab.audit_export_job --container-name export --image "$server/mcpgw:$ImageTag" -o none

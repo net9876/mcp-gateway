@@ -30,6 +30,12 @@ from mcpgw.admin.api import AdminDeps, admin_routes
 from mcpgw.audit.chain import AuditChainWriter, ChainedSink
 from mcpgw.audit.events import AuditEvent, AuditSink, StdoutJsonSink
 from mcpgw.config import Settings
+from mcpgw.credentials.obo import (
+    DelegatedTokens,
+    EntraOnBehalfOf,
+    TokenExchanger,
+    managed_identity_assertion,
+)
 from mcpgw.credentials.store import SecretCache, secret_store_from
 from mcpgw.dataplane.admission import AdmissionStore, admission_store_from
 from mcpgw.dataplane.breaker import BreakerSettings
@@ -47,6 +53,7 @@ from mcpgw.dataplane.limits import GatewayLimits, Rate
 from mcpgw.dataplane.metrics import TrafficMetrics
 from mcpgw.dataplane.tracing import TraceContextMiddleware
 from mcpgw.dataplane.upstream import UpstreamPool
+from mcpgw.identity.delegation import DelegationVerifier
 from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, JwksFetcher
 from mcpgw.policy.opa import OpaPdp
 from mcpgw.policy.pdp import PolicyDecisionPoint
@@ -215,6 +222,21 @@ async def _drift_loop(deps: GatewayDeps, interval: float) -> None:
         await check_drift(deps)
 
 
+def _delegations_for(settings: Settings) -> DelegationVerifier | None:
+    parts = (settings.delegation_issuer, settings.delegation_audience, settings.delegation_keys)
+    if not any(parts):
+        return None
+    if not settings.delegation_issuer or not settings.delegation_audience:
+        raise RuntimeError("MCPGW_DELEGATION_ISSUER, _AUDIENCE and _KEYS must be set together")
+    if not settings.delegation_keys:
+        raise RuntimeError("MCPGW_DELEGATION_KEYS must name at least one public key")
+    return DelegationVerifier(
+        issuer=settings.delegation_issuer,
+        audience=settings.delegation_audience,
+        keys=settings.delegation_keys,
+    )
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -226,6 +248,7 @@ def create_app(
     secrets: SecretCache | None = None,
     state_store: StateStore | None = None,
     admission_store: AdmissionStore | None = None,
+    token_exchanger: TokenExchanger | None = None,
 ) -> Starlette:
     settings = settings or Settings()
     # OBS-001 (ADR 0013): before any meter or tracer is used; off without an OTLP endpoint.
@@ -270,6 +293,14 @@ def create_app(
             ttl=settings.secret_cache_seconds,
         ),
     )
+    if token_exchanger is None and settings.obo_client_id:
+        token_exchanger = EntraOnBehalfOf(
+            token_url=settings.token_url,
+            client_id=settings.obo_client_id,
+            client_assertion=managed_identity_assertion(settings.azure_client_id),
+            audiences=settings.obo_audiences,
+        )
+    user_tokens = DelegatedTokens(token_exchanger) if token_exchanger is not None else None
     verifier = EntraTokenVerifier(
         jwks=JwksCache(
             jwks_fetcher or _jwks_fetcher_for(settings),
@@ -307,6 +338,8 @@ def create_app(
         registry=lambda: holder.current,
         pdp=policy,
         upstreams=upstreams,
+        delegations=_delegations_for(settings),
+        user_tokens=user_tokens,
         audit=audit_sink,
         separator=settings.tool_separator,
         governance_namespace=settings.governance_namespace,
@@ -438,6 +471,8 @@ def create_app(
             yield
             tg.cancel_scope.cancel()
         await upstreams.aclose()
+        if user_tokens is not None:
+            await user_tokens.aclose()
         await store.aclose()
         await admission.aclose()
         if engine is not None:

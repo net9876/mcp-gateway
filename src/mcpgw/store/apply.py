@@ -127,6 +127,7 @@ def _agent_state(row: m.Agent) -> dict[str, Any]:
         "client_id": row.client_id,
         "client_id_env": row.client_id_env,
         "on_behalf_of": row.on_behalf_of,
+        "requires_delegation": row.requires_delegation,
         "grants": {
             g.server_alias: Grant(
                 g.server_alias,
@@ -306,6 +307,7 @@ async def _apply_agents(session: AsyncSession, root: Path, actor: str, result: A
             "client_id": doc.get("client_id"),
             "client_id_env": doc.get("client_id_env"),
             "on_behalf_of": bool(doc.get("on_behalf_of", False)),
+            "requires_delegation": bool(doc.get("requires_delegation", False)),
             "grants": {k: g.to_doc() for k, g in sorted(grants.items())},
         }
         row = rows.get(name)
@@ -320,6 +322,7 @@ async def _apply_agents(session: AsyncSession, root: Path, actor: str, result: A
         row.client_id = want["client_id"]
         row.client_id_env = want["client_id_env"]
         row.on_behalf_of = want["on_behalf_of"]
+        row.requires_delegation = want["requires_delegation"]
         if before is None or before["grants"] != want["grants"]:
             if before is not None:
                 row.grants.clear()

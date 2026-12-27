@@ -34,7 +34,7 @@ Entra does not support Dynamic Client Registration or Client ID Metadata Documen
 
 7. **Hosts are pre-registered** (IDN-004): a public client app per host family, pre-authorized for the user scope so users see no consent prompt. The protected resource metadata now advertises `scopes_supported: ["api://<gateway>/Mcp.Access"]`. The SDK can only advertise scopes it also demands of every token, agents' app-only tokens included, so the gateway serves this document itself ahead of the SDK route.
 
-8. **Nothing changes toward upstreams.** The user's token, like the agent's, never leaves the gateway (IDN-003). Upstreams are still called with the gateway's own credentials; OBO toward an upstream (architecture §6.3 mode `obo`) waits until an upstream needs the user's identity.
+8. **Nothing changes toward upstreams.** The user's token, like the agent's, never leaves the gateway (IDN-003). Upstreams are still called with the gateway's own credentials; OBO toward an upstream (architecture §6.3 mode `obo`) waits until an upstream needs the user's identity. (Since ADR 0018: servers with mode `obo` get a token exchanged for the user. Received tokens still never leave the gateway.)
 
 ## Lab
 

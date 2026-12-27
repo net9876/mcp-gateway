@@ -222,6 +222,7 @@ class Principal:
     client_id: str
     roles: tuple[str, ...]
     user_id: str | None = None
+    tenant_id: str | None = None  # of the user; oid is unique only within a tenant
 
     @property
     def kind(self) -> PrincipalKind:
@@ -259,10 +260,12 @@ def principal_from(token: AccessToken | None, registry: Registry) -> Principal |
     user = claims.get("user")
     if not isinstance(user, str) or not user:
         return None
+    tid = claims.get("tid")
+    tenant = tid if isinstance(tid, str) and tid else None
     if kind == "agent_for_user":
         if agent is None or not agent.on_behalf_of:
             return None
-        return Principal(agent=agent, client_id=token.client_id, roles=roles, user_id=user)
+        return Principal(agent, token.client_id, roles, user_id=user, tenant_id=tenant)
     if kind == "user" and agent is None:
-        return Principal(agent=None, client_id=token.client_id, roles=roles, user_id=user)
+        return Principal(None, token.client_id, roles, user_id=user, tenant_id=tenant)
     return None

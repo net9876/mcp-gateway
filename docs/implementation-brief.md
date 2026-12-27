@@ -293,6 +293,6 @@ Admin web portal (Q-09), bulk onboarding and auto-discovery (R2), OBO toward ups
 - Prune audit rows from PostgreSQL once exported; lock blob retention in production.
 - M6d gaps: degraded mode, agent+tool concurrency, effective-limit metric.
 - Redis `AdmissionStore`, 2,000 req/s load test, adaptive throttling (NFR-AVAIL-007).
-- OBO toward upstreams, step-up/approval for users, `acr`/`amr` rules, an authorization-server facade for hosts that need DCR or CIMD (ADR 0016).
+- (OBO toward upstreams: done for internal servers, ADR 0018.) Step-up/approval for users, `acr`/`amr` rules, an authorization-server facade for hosts that need DCR or CIMD (ADR 0016).
 - MiniBank's own deployment behind the gateway needs a network path between the two Container Apps environments.
 - Lab agent secrets expire 2027-03-12 (`agent-delegate-lab`: 2027-03-15).

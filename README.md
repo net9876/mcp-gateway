@@ -164,7 +164,7 @@ agent for user --(Entra on-behalf-of)-----> gateway /mcp
 ```
 
 - Registry: `registry/servers/*.yaml` (one manifest per upstream; `user_roles` opens it to users), `registry/agents/*.yaml` (owner, grants per server, optionally limited to named `tools`, `on_behalf_of`).
-- Users: `examples/user_client.py` signs in with the device code flow and calls the gateway as the user and through an agent acting for the user (ADR 0016).
+- Users: `examples/user_client.py` signs in with the device code flow and calls the gateway as the user and through an agent acting for the user (ADR 0016). An upstream can also decide on the user itself: [ADR 0018](docs/adr/0018-user-identity-at-upstreams.md), off by default.
 - Policy: `policies/mcpgw/authz.rego`.
 - Configuration: environment variables `MCPGW_*` (see `.env.example`).
 

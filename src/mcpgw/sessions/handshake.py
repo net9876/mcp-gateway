@@ -39,6 +39,16 @@ POLICY_ID = "gateway.session"
 
 
 def _owner(scope: Scope) -> str:
+    """The client, plus tenant and user for a delegated token: one agent serving two users
+    must not carry one user's session into the other's request (ADR 0018)."""
+    token = getattr(scope.get("user"), "access_token", None)
+    client = str(getattr(token, "client_id", "") or "")
+    claims: dict[str, Any] = getattr(token, "claims", None) or {}
+    user = claims.get("user")
+    return f"{client}|{claims.get('tid', '')}|{user}" if client and user else client
+
+
+def _client(scope: Scope) -> str:
     token = getattr(scope.get("user"), "access_token", None)
     return str(getattr(token, "client_id", "") or "")
 
@@ -94,7 +104,7 @@ class HandshakeSessions:
             AuditEvent(
                 method=f"session/{action}",
                 decision=decision,
-                agent_id=_owner(scope) or None,
+                agent_id=_client(scope) or None,
                 server=scope.get(SCOPE_KEY),
                 policy_id=POLICY_ID,
                 error_code=error,

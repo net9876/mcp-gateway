@@ -1,0 +1,37 @@
+# MiniBank payments for signed-in users (servers/minibank-payments, ADR 0018). Called with a
+# token for the user; the server checks it and decides per payment record. The machine-only
+# path is minibank-mcp-l2.
+$schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+name: io.github.net9876/minibank-payments
+title: MiniBank payments (signed-in users)
+description: Status and hold reason of the synthetic payments shared with the user (read-only).
+version: "2026.12.27"
+repository: {url: "https://github.com/net9876/mcp-gateway", source: github, subfolder: servers/minibank-payments}
+remotes:
+  - type: streamable-http
+    url: http://mcpgw-minibank-payments/mcp
+_meta:
+  io.github.net9876.mcpgw/gateway:
+    alias: minibank-payments
+    # Not approved yet: nobody reaches it. After the lab rollout, probe it, add the evidence
+    # bundle and change this to approved in a reviewed PR (docs/user-identity-rollout.md).
+    lifecycle: pending-approval
+    tier: T2
+    hosting: internal
+    owner_team: gateway-maintainers
+    data_classification: confidential
+    protocol_versions: ["2025-11-25"]
+    egress_hosts: [mcpgw-minibank-payments]
+    private_network: true
+    destructive_tools: []
+    # Opens the tool to a user. Which payments they see is the server's own decision.
+    user_roles: [Mcp.Payments.Lab]
+    credential:
+      mode: obo
+      scope: api://mcpgw-minibank-payments/Payments.Read
+    # Hash of the tool as this server lists it (run locally 2026-12-27); probe again in the lab.
+    pinned_tools:
+      get_payment: 5bc9e329dc5b25f6038df96b7a7c824f171b9584d573c1230bee3de6958c5d67
+    limits:
+      timeout_seconds: 60
+      list_timeout_seconds: 60
