@@ -30,7 +30,7 @@ locals {
     for name, id in var.agent_client_ids :
     "MCPGW_${upper(replace(name, "-", "_"))}_CLIENT_ID" => id
   }
-  common_env = merge(local.agent_env, {
+  common_env = merge(local.agent_env, local.user_identity_env, {
     MCPGW_TENANT_ID                = var.tenant_id
     MCPGW_AUDIENCE                 = jsonencode([var.gateway_client_id, "api://${var.gateway_client_id}"])
     MCPGW_USER_CLIENT_IDS          = jsonencode(var.user_client_ids)
@@ -47,6 +47,15 @@ locals {
     MCPGW_AZURE_CLIENT_ID          = azurerm_user_assigned_identity.gateway.client_id
     MCPGW_REGISTRY_REFRESH_SECONDS = "10"
   })
+
+  # The user's identity at upstreams (ADR 0018). Public keys only.
+  user_identity_env = var.user_identity == null ? {} : {
+    MCPGW_OBO_CLIENT_ID       = var.gateway_client_id
+    MCPGW_OBO_AUDIENCES       = jsonencode({ "api://mcpgw-minibank-payments" = "api://${var.user_identity.payments_client_id}" })
+    MCPGW_DELEGATION_ISSUER   = var.user_identity.delegation_issuer
+    MCPGW_DELEGATION_AUDIENCE = "api://mcpgw-lab"
+    MCPGW_DELEGATION_KEYS     = jsonencode(var.user_identity.delegation_keys)
+  }
 
   # OBS-001 (ADR 0013): OTLP export, only when an endpoint is set. The auth header is a
   # Key Vault reference, so its value never enters Terraform state.
@@ -452,10 +461,20 @@ locals {
     "minibank-mcp-l2"     = "mcpgw-minibank-mcp-l2"
     "minibank-policy-mcp" = "mcpgw-minibank-policy-mcp"
   }
+  # For signed-in users only (ADR 0018); off unless user_identity is set.
+  minibank_user_servers = var.user_identity == null ? {} : { "minibank-payments" = "mcpgw-minibank-payments" }
+  payments_env = var.user_identity == null ? {} : {
+    PAYMENTS_TENANT_ID = var.tenant_id
+    PAYMENTS_AUDIENCE  = var.user_identity.payments_client_id
+    PAYMENTS_ACTORS    = var.gateway_client_id
+    PAYMENTS_READERS = jsonencode({
+      for payment, users in var.user_identity.payment_readers : payment => [for u in users : "${var.tenant_id}/${u}"]
+    })
+  }
 }
 
 resource "azurerm_container_app" "minibank" {
-  for_each                     = local.minibank_servers
+  for_each                     = merge(local.minibank_servers, local.minibank_user_servers)
   name                         = each.value
   resource_group_name          = local.rg_name
   container_app_environment_id = azurerm_container_app_environment.this.id
@@ -491,6 +510,13 @@ resource "azurerm_container_app" "minibank" {
       image  = "${local.acr_server}/${each.value}:${var.image_tag}"
       cpu    = 0.25
       memory = "0.5Gi"
+      dynamic "env" {
+        for_each = each.key == "minibank-payments" ? local.payments_env : {}
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
     }
   }
 

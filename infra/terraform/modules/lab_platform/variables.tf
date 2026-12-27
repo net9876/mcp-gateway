@@ -169,3 +169,14 @@ variable "otlp_headers_secret_name" {
   type        = string
   default     = "grafana-otlp-headers"
 }
+
+variable "user_identity" {
+  description = "The user's identity at upstreams (ADR 0018): the payment server's audience, who reads which payment (user object IDs), and the A2A gateway whose signed limits are trusted. null = off."
+  type = object({
+    payments_client_id = string
+    payment_readers    = map(list(string))
+    delegation_issuer  = string
+    delegation_keys    = map(string)
+  })
+  default = null
+}

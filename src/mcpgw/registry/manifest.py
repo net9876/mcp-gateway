@@ -93,6 +93,11 @@ def validate_server(
             f"dlp.request '{dlp_request}' is not allowed for third-party-remote servers: "
             "arguments with secrets or card numbers must not leave (SEC-010)"
         )
+    if (gov.get("credential") or {}).get("mode") == "obo":
+        if gov["hosting"] != "internal":
+            problems.append("credential.mode 'obo' sends a user's token: internal servers only")
+        if not gov.get("user_roles"):
+            problems.append("credential.mode 'obo' needs user_roles: it is never called app-only")
     if (
         require_pins
         and gov["hosting"] == "third-party-remote"

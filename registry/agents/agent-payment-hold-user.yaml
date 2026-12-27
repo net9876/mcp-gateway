@@ -1,0 +1,15 @@
+# The payment-hold analyst acting for a signed-in user (ADR 0018; A2A Gateway ADR 0015).
+# Not the same registration as agent-payment-hold, which stays the machine-only path: this
+# one has its own Entra application, is refused without a user and without the A2A gateway's
+# signed limits, and is never granted a server that is called app-only with payment data.
+name: agent-payment-hold-user
+client_id_env: MCPGW_AGENT_PAYMENT_HOLD_USER_CLIENT_ID
+owner: gateway-maintainers
+purpose: Explains MiniBank payment holds to a signed-in user from records that user may read.
+on_behalf_of: true
+requires_delegation: true
+grants:
+  - server: minibank-payments
+    tools: [get_payment]
+  - server: minibank-policy-mcp
+    tools: [get_hold_policy]

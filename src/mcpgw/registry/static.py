@@ -66,6 +66,11 @@ class UpstreamServer:
     # server has no streamable-http remote.
     transport: str = "streamable-http"
 
+    @property
+    def user_identity(self) -> bool:
+        """The upstream is called with the signed-in user's token (credential mode obo)."""
+        return (self.credential or {}).get("mode") == "obo"
+
 
 UPSTREAM_TRANSPORTS = ("streamable-http", "sse")  # preference order
 
@@ -113,6 +118,8 @@ class Agent:
     grants: tuple[Grant, ...] = ()
     # IDN-007: the agent may act for a signed-in user (delegated token, e.g. Entra OBO).
     on_behalf_of: bool = False
+    # ADR 0018: refused without a user and without signed limits from the A2A gateway.
+    requires_delegation: bool = False
 
 
 @dataclass(slots=True)
@@ -203,6 +210,7 @@ def _agent_from(doc: Mapping[str, Any], env: Mapping[str, str]) -> tuple[str, Ag
         purpose=str(doc.get("purpose", "")),
         grants=grants,
         on_behalf_of=bool(doc.get("on_behalf_of", False)),
+        requires_delegation=bool(doc.get("requires_delegation", False)),
     )
 
 

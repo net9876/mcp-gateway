@@ -6,6 +6,8 @@
   "additionalProperties": false,
   "required": ["name", "owner"],
   "oneOf": [{"required": ["client_id"]}, {"required": ["client_id_env"]}],
+  "if": {"required": ["requires_delegation"], "properties": {"requires_delegation": {"const": true}}},
+  "then": {"required": ["on_behalf_of"], "properties": {"on_behalf_of": {"const": true}}},
   "properties": {
     "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"},
     "client_id": {"type": "string", "minLength": 1},
@@ -13,6 +15,7 @@
     "owner": {"type": "string", "minLength": 1},
     "purpose": {"type": "string"},
     "on_behalf_of": {"type": "boolean", "description": "IDN-007: the agent may act for a signed-in user (delegated token). Its grants then intersect with the user's access (AUZ-005)."},
+    "requires_delegation": {"type": "boolean", "description": "ADR 0018: refuse every request without a signed-in user and without a valid delegation assertion from the A2A gateway. Needs on_behalf_of."},
     "grants": {
       "type": "array",
       "items": {

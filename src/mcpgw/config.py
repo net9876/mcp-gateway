@@ -50,6 +50,29 @@ class Settings(BaseSettings):
         "Delegated tokens from any other client are rejected unless the client is a "
         "registered agent allowed to act for users.",
     )
+    # --- The user's identity at upstreams (ADR 0018) -----------------------------------
+    obo_client_id: str | None = Field(
+        default=None,
+        description="The gateway's app registration for on-behalf-of exchanges; it trusts the "
+        "managed identity `azure_client_id`. Empty = servers with credential mode obo refuse "
+        "every call.",
+    )
+    obo_audiences: dict[str, str] = Field(
+        default_factory=dict,
+        description="API named in a manifest's `credential.scope` to its application ID URI in "
+        "the tenant, as JSON. An API that is not listed is used as written.",
+    )
+    delegation_issuer: str | None = Field(
+        default=None, description="`iss` of delegation assertions: the A2A gateway."
+    )
+    delegation_audience: str | None = Field(
+        default=None, description="`aud` this gateway answers to in delegation assertions."
+    )
+    delegation_keys: dict[str, str] = Field(
+        default_factory=dict,
+        description="Trusted Ed25519 public keys of the A2A gateway: key ID to base64url raw "
+        "key, as JSON. Two entries during a rotation.",
+    )
 
     # --- Public surface ---------------------------------------------------------------
     resource_url: str = Field(
@@ -177,6 +200,10 @@ class Settings(BaseSettings):
     @cached_property
     def effective_issuer(self) -> str:
         return self.issuer or f"{self.authority_host}/{self.tenant_id}/v2.0"
+
+    @cached_property
+    def token_url(self) -> str:
+        return f"{self.authority_host}/{self.tenant_id}/oauth2/v2.0/token"
 
     @cached_property
     def effective_jwks_url(self) -> str:

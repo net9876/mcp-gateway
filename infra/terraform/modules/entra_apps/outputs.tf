@@ -32,3 +32,8 @@ output "agent_user_scopes" {
   description = "Agent name => scope a host requests to hand the agent a user token."
   value       = { for k, u in azuread_application_identifier_uri.agent : k => "${u.identifier_uri}/access_as_user" }
 }
+
+output "payments_client_id" {
+  description = "Audience of the payment server; null without one."
+  value       = var.payments_api_name == null ? null : azuread_application.payments[0].client_id
+}

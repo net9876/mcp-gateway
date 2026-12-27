@@ -30,9 +30,13 @@ variable "agents" {
 variable "workload_agents" {
   description = "Agents that sign in with an existing managed identity (no app registration, no secret), keyed by agent name. Only the app roles are assigned here."
   type = map(object({
-    client_id    = string
-    principal_id = string
-    roles        = list(string)
+    client_id = string
+    # Required for roles; not used for an agent that acts for users.
+    principal_id = optional(string)
+    roles        = optional(list(string), [])
+    # ADR 0018: an app registered elsewhere that calls only for signed-in users. It is
+    # pre-authorized for the gateway's user scope and gets no app role: no user, no access.
+    on_behalf_of = optional(bool, false)
   }))
   default = {}
   validation {
@@ -70,4 +74,24 @@ variable "users" {
     roles     = list(string)
   }))
   default = {}
+}
+
+# --- An upstream that decides on the user itself (ADR 0018) --------------------------------------
+
+variable "payments_api_name" {
+  description = "Display name of the payment server's API app. null = none, and no federated credential on the gateway app."
+  type        = string
+  default     = null
+}
+
+variable "tenant_id" {
+  description = "Issuer of the managed identity's tokens. Needed with payments_api_name."
+  type        = string
+  default     = null
+}
+
+variable "gateway_identity_principal_id" {
+  description = "Object ID of the gateway's managed identity. Needed with payments_api_name."
+  type        = string
+  default     = null
 }

@@ -197,7 +197,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: [minibank-mcp-l2, minibank-policy-mcp]
+        server: [minibank-mcp-l2, minibank-policy-mcp, minibank-payments]
     env:
       IMAGE: ${{ needs.changes.outputs.image }}
     steps:
@@ -219,7 +219,9 @@ jobs:
           SERVER: ${{ matrix.server }}
         run: |
           docker run -d --name srv -p 8000:8000 --read-only --tmpfs /tmp \
-            --cap-drop ALL --security-opt no-new-privileges "mcpgw-$SERVER:ci"
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e PAYMENTS_TENANT_ID=ci -e PAYMENTS_AUDIENCE=ci -e PAYMENTS_ACTORS=ci -e PAYMENTS_READERS={} \
+            "mcpgw-$SERVER:ci"
           list='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
           for i in $(seq 1 30); do
             out="$(curl -fsS localhost:8000/mcp -H 'Content-Type: application/json' \

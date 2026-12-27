@@ -21,6 +21,7 @@ from mcp import Client
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
+from mcpgw.credentials.obo import CallCredential, use_credential
 from mcpgw.credentials.store import SecretCache
 from mcpgw.credentials.upstream_auth import auth_for
 from mcpgw.dataplane.egress import TransportFactory, make_upstream_client
@@ -112,7 +113,9 @@ class UpstreamPool:
 
     async def list_tools(self, server: UpstreamServer) -> list[types.Tool]:
         """A listing asks every server and waits for the slowest, so a long call timeout does
-        not apply here: a server that starts slowly sets ``limits.list_timeout_seconds``."""
+        not apply here: a server that starts slowly sets ``limits.list_timeout_seconds``.
+
+        The listing is shared by all callers, so it is always fetched without a user."""
         limit = (server.limits or {}).get("list_timeout_seconds")
         wait = float(limit) if limit is not None else None
         lock = self._locks.setdefault(server.alias, anyio.Lock())
@@ -121,14 +124,15 @@ class UpstreamPool:
             if cached and self._clock() - cached[0] < self._ttl:
                 return cached[1]
             tools: list[types.Tool] = []
-            async with self.session(server, reply_timeout=wait) as client:
-                cursor: str | None = None
-                for _ in range(MAX_LIST_PAGES):
-                    page = await client.list_tools(cursor=cursor)
-                    tools.extend(page.tools)
-                    cursor = page.next_cursor
-                    if not cursor:
-                        break
+            with use_credential(None):
+                async with self.session(server, reply_timeout=wait) as client:
+                    cursor: str | None = None
+                    for _ in range(MAX_LIST_PAGES):
+                        page = await client.list_tools(cursor=cursor)
+                        tools.extend(page.tools)
+                        cursor = page.next_cursor
+                        if not cursor:
+                            break
             self._tools[server.alias] = (self._clock(), tools)
             return tools
 
@@ -139,12 +143,16 @@ class UpstreamPool:
         arguments: dict[str, Any] | None,
         *,
         reply_timeout: float | None = None,
+        credential: CallCredential | None = None,
     ) -> types.CallToolResult:
+        if server.user_identity and credential is None:
+            raise RuntimeError(f"upstream {server.alias!r} is called only for a signed-in user")
         # PROTO-017: the SDK puts the trace context in _meta; the egress client's request
         # hook puts it in the HTTP headers.
         try:
-            async with self.session(server, reply_timeout=reply_timeout) as client:
-                return await client.call_tool(tool, arguments)
+            with use_credential(credential):
+                async with self.session(server, reply_timeout=reply_timeout) as client:
+                    return await client.call_tool(tool, arguments)
         except BaseExceptionGroup as group:
             raise _single_error(group) from group
 

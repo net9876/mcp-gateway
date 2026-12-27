@@ -11,3 +11,12 @@ github_subject_prefix = "repo:<owner>@<owner-id>/<name>@<repo-id>"
 # workload_agents = {
 #   agent-payment-hold = { client_id = "<client-id>", principal_id = "<object-id>", roles = ["Mcp.Tools.Invoke"] }
 # }
+
+# Payments for signed-in users (ADR 0018). Follow docs/user-identity-rollout.md; also add to
+# workload_agents: agent-payment-hold-user = { client_id = "<client-id>", on_behalf_of = true }
+# user_identity = {
+#   users             = { alice = "<object-id>", bob = "<object-id>" }
+#   payment_readers   = { "PAY-1042" = ["<object-id of alice>"] }
+#   delegation_issuer = "https://<a2a gateway>"
+#   delegation_keys   = { "a2agw-1" = "<public key>" }
+# }

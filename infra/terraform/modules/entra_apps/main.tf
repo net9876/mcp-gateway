@@ -37,7 +37,7 @@ locals {
   ]...)
   workload_assignments = merge([
     for agent, cfg in var.workload_agents : {
-      for role in cfg.roles : "${agent}/${role}" => { principal_id = cfg.principal_id, role = role }
+      for role in cfg.on_behalf_of ? [] : cfg.roles : "${agent}/${role}" => { principal_id = cfg.principal_id, role = role }
     }
   ]...)
   user_assignments = merge([
@@ -46,10 +46,13 @@ locals {
     }
   ]...)
   delegating_agents = { for k, a in var.agents : k => a if a.on_behalf_of }
+  # agent name => client ID, for apps registered elsewhere that act for users (ADR 0018)
+  external_delegating = { for k, a in var.workload_agents : k => a.client_id if a.on_behalf_of }
   # Applications that may obtain the gateway's user scope without a consent prompt.
   gateway_preauthorized = merge(
     var.host_app_name == null ? {} : { host = azuread_application.host[0].client_id },
     { for k, _ in local.delegating_agents : "agent:${k}" => azuread_application.agent[k].client_id },
+    { for k, id in local.external_delegating : "workload:${k}" => id },
   )
 }
 
@@ -256,4 +259,65 @@ resource "azuread_app_role_assignment" "user" {
   resource_object_id  = azuread_service_principal.gateway.object_id
 
   depends_on = [azuread_application.gateway]
+}
+
+# --- An upstream that decides on the user itself (ADR 0018) --------------------------------------
+# The gateway exchanges the user's token (on-behalf-of) for one with this API as audience. It
+# proves itself with its managed identity, which the gateway app trusts: no client secret.
+
+resource "azuread_application_federated_identity_credential" "gateway" {
+  count          = var.payments_api_name == null ? 0 : 1
+  application_id = azuread_application.gateway.id
+  display_name   = "managed-identity"
+  description    = "The gateway's managed identity, for on-behalf-of exchanges"
+  audiences      = ["api://AzureADTokenExchange"]
+  issuer         = "https://login.microsoftonline.com/${var.tenant_id}/v2.0"
+  subject        = var.gateway_identity_principal_id
+}
+
+resource "random_uuid" "payments_scope" {
+  count = var.payments_api_name == null ? 0 : 1
+}
+
+resource "azuread_application" "payments" {
+  count            = var.payments_api_name == null ? 0 : 1
+  display_name     = var.payments_api_name
+  sign_in_audience = "AzureADMyOrg"
+  owners           = var.owner_object_ids
+  notes            = "MiniBank payments for signed-in users (servers/minibank-payments). Managed by Terraform."
+
+  api {
+    requested_access_token_version = 2
+    oauth2_permission_scope {
+      id                         = random_uuid.payments_scope[0].result
+      value                      = "Payments.Read"
+      type                       = "Admin"
+      enabled                    = true
+      admin_consent_display_name = "Read payments shared with the user"
+      admin_consent_description  = "Lets the MCP gateway read synthetic payments for the signed-in user."
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [identifier_uris] # azuread_application_identifier_uri.payments
+  }
+}
+
+resource "azuread_application_identifier_uri" "payments" {
+  count          = var.payments_api_name == null ? 0 : 1
+  application_id = azuread_application.payments[0].id
+  identifier_uri = "api://${azuread_application.payments[0].client_id}"
+}
+
+resource "azuread_service_principal" "payments" {
+  count     = var.payments_api_name == null ? 0 : 1
+  client_id = azuread_application.payments[0].client_id
+  owners    = var.owner_object_ids
+}
+
+resource "azuread_application_pre_authorized" "payments" {
+  count                = var.payments_api_name == null ? 0 : 1
+  application_id       = azuread_application.payments[0].id
+  authorized_client_id = azuread_application.gateway.client_id
+  permission_ids       = [random_uuid.payments_scope[0].result]
 }

@@ -84,10 +84,25 @@ variable "workload_agents" {
   description = "Agents with a managed identity of their own, e.g. agent-payment-hold (terraform output payment_hold_identity in a2a-gateway). Set in the git-ignored terraform.tfvars."
   type = map(object({
     client_id    = string
-    principal_id = string
-    roles        = list(string)
+    principal_id = optional(string)
+    roles        = optional(list(string), [])
+    on_behalf_of = optional(bool, false)
   }))
   default = {}
+}
+
+variable "user_identity" {
+  description = "Payments for signed-in users (ADR 0018, docs/user-identity-rollout.md). null = off."
+  type = object({
+    # payment ID => object IDs of the users it is shared with
+    payment_readers = map(list(string))
+    # label => object ID of a user who may use the payment tool at all
+    users = map(string)
+    # a2a-gateway: terraform output user_identity, and `a2agw delegation-key public`
+    delegation_issuer = string
+    delegation_keys   = map(string)
+  })
+  default = null
 }
 
 data "azuread_client_config" "current" {}
@@ -111,6 +126,11 @@ resource "random_string" "suffix" {
   length  = 6
   upper   = false
   special = false
+}
+
+locals {
+  # One role assignment per user and role: the deployer may also be a payment user.
+  deployer_pays = var.user_identity == null ? false : contains(values(var.user_identity.users), data.azuread_user.deployer.object_id)
 }
 
 module "entra" {
@@ -137,14 +157,23 @@ module "entra" {
   }
   workload_agents = var.workload_agents
   # R2 (ADR 0016): users sign in through the host app; the deployer is the lab user.
-  host_app_name     = "mcpgw-lab-host"
-  user_access_roles = { "Mcp.Users.Lab" = "Lab users: servers whose manifests list this role" }
-  users = {
+  host_app_name = "mcpgw-lab-host"
+  user_access_roles = {
+    "Mcp.Users.Lab"    = "Lab users: servers whose manifests list this role"
+    "Mcp.Payments.Lab" = "Payment tools for signed-in users (ADR 0018)"
+  }
+  payments_api_name             = var.user_identity == null ? null : "mcpgw-minibank-payments"
+  tenant_id                     = data.azuread_client_config.current.tenant_id
+  gateway_identity_principal_id = module.lab.gateway_identity_principal_id
+  users = merge({
     deployer = {
       object_id = data.azuread_user.deployer.object_id
-      roles     = ["Mcp.Tools.Invoke", "Mcp.Users.Lab"]
+      roles     = concat(["Mcp.Tools.Invoke", "Mcp.Users.Lab"], local.deployer_pays ? ["Mcp.Payments.Lab"] : [])
     }
-  }
+    }, var.user_identity == null ? {} : {
+    for label, id in var.user_identity.users : label => { object_id = id, roles = ["Mcp.Tools.Invoke", "Mcp.Payments.Lab"] }
+    if id != data.azuread_user.deployer.object_id
+  })
 }
 
 output "user_scope" {
@@ -190,6 +219,12 @@ module "lab" {
   budget_amount              = var.budget_amount
   budget_contact_emails      = var.budget_contact_emails
   otlp_endpoint              = var.otlp_endpoint
+  user_identity = var.user_identity == null ? null : {
+    payments_client_id = module.entra.payments_client_id
+    payment_readers    = var.user_identity.payment_readers
+    delegation_issuer  = var.user_identity.delegation_issuer
+    delegation_keys    = var.user_identity.delegation_keys
+  }
 }
 
 module "deploy_oidc" {
