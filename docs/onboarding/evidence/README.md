@@ -34,8 +34,11 @@ For the MiniBank copies: submission [#34](https://github.com/net9876/mcp-gateway
 |---|---|---|---|
 | `minibank-mcp-l2.json` | T2 | 2026-12-13 | sandbox, one tool (`get_payment`), not yet pinned, no SEC-004 findings |
 | `minibank-policy-mcp.json` | T3 | 2026-12-13 | sandbox, one tool (`get_hold_policy`), not yet pinned, no SEC-004 findings |
+| `minibank-payments.json` | T2 | 2026-12-27 | pending-approval, one tool (`get_payment`), pinned and matching, no SEC-004 findings |
 
-Both were taken in the lab gateway before the submission PR was applied, so they record what the reviewer approves: each tool's `definition_hash` is the hash pinned in the manifest by that PR.
+The two MiniBank bundles were taken in the lab gateway before the submission PR was applied, so they record what the reviewer approves: each tool's `definition_hash` is the hash pinned in the manifest by that PR.
+
+`minibank-payments` (ADR 0018) came in as `pending-approval` with its pin in the submission PR, so its bundle was taken after that PR was deployed and before the approval PR.
 
 Known gaps, recorded rather than hidden:
 

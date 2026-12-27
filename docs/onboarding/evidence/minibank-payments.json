@@ -1,0 +1,129 @@
+{
+  "admin_audit": [
+    {
+      "action": "server.create",
+      "actor": "gateway:startup",
+      "after": null,
+      "at": "2026-12-27T22:16:30.828724+00:00",
+      "target": "minibank-payments"
+    }
+  ],
+  "bundle_version": 1,
+  "manifest_versions": [
+    {
+      "at": "2026-12-27T22:16:30.840665+00:00",
+      "manifest_hash": "659097ef8093c189aa6f7be7afe82d270b1bf2cbe9cac12d80356e2baa505c06",
+      "version": "2026.12.27"
+    }
+  ],
+  "probe": {
+    "at": "2026-12-27T22:20:55.923363+00:00",
+    "error": null,
+    "latency_ms": 22714.3,
+    "protocol_version": "2025-11-25",
+    "server_info": {
+      "name": "MiniBank payments",
+      "version": "1.30.0"
+    }
+  },
+  "references": {
+    "build_commit": "121f90b",
+    "image": "mcpgw-minibank-payments@sha256:177f311806c726daef11b69db6ff7d076c9021ddabe06440763adf45847d1b7c",
+    "sbom": "artifact:sbom-mcpgw-minibank-payments",
+    "scan": "https://github.com/net9876/mcp-gateway/actions/runs/52162781369",
+    "submission": "https://github.com/net9876/mcp-gateway/pull/45"
+  },
+  "server": {
+    "alias": "minibank-payments",
+    "credential": {
+      "mode": "obo",
+      "scope": "api://mcpgw-minibank-payments/Payments.Read"
+    },
+    "destructive_tools": [],
+    "dlp": null,
+    "egress_hosts": [
+      "mcpgw-minibank-payments"
+    ],
+    "hosting": "internal",
+    "lifecycle": "pending-approval",
+    "manifest": {
+      "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+      "_meta": {
+        "io.github.net9876.mcpgw/gateway": {
+          "alias": "minibank-payments",
+          "credential": {
+            "mode": "obo",
+            "scope": "api://mcpgw-minibank-payments/Payments.Read"
+          },
+          "data_classification": "confidential",
+          "destructive_tools": [],
+          "egress_hosts": [
+            "mcpgw-minibank-payments"
+          ],
+          "hosting": "internal",
+          "lifecycle": "pending-approval",
+          "limits": {
+            "list_timeout_seconds": 60,
+            "timeout_seconds": 60
+          },
+          "owner_team": "gateway-maintainers",
+          "pinned_tools": {
+            "get_payment": "5bc9e329dc5b25f6038df96b7a7c824f171b9584d573c1230bee3de6958c5d67"
+          },
+          "private_network": true,
+          "protocol_versions": [
+            "2025-11-25"
+          ],
+          "tier": "T2",
+          "user_roles": [
+            "Mcp.Payments.Lab"
+          ]
+        }
+      },
+      "description": "Status and hold reason of the synthetic payments shared with the user (read-only).",
+      "name": "io.github.net9876/minibank-payments",
+      "remotes": [
+        {
+          "type": "streamable-http",
+          "url": "http://mcpgw-minibank-payments/mcp"
+        }
+      ],
+      "repository": {
+        "source": "github",
+        "subfolder": "servers/minibank-payments",
+        "url": "https://github.com/net9876/mcp-gateway"
+      },
+      "title": "MiniBank payments (signed-in users)",
+      "version": "2026.12.27"
+    },
+    "manifest_hash": "659097ef8093c189aa6f7be7afe82d270b1bf2cbe9cac12d80356e2baa505c06",
+    "name": "io.github.net9876/minibank-payments",
+    "private_network": true,
+    "source": "servers/minibank-payments.yaml",
+    "test_agents": [],
+    "tier": "T2",
+    "user_roles": [
+      "Mcp.Payments.Lab"
+    ],
+    "version": "2026.12.27"
+  },
+  "summary": {
+    "drifted_or_unpinned": 0,
+    "flagged": 0,
+    "pinned": 1,
+    "tools": 1
+  },
+  "tools": [
+    {
+      "annotations": null,
+      "definition_hash": "5bc9e329dc5b25f6038df96b7a7c824f171b9584d573c1230bee3de6958c5d67",
+      "findings": [],
+      "first_seen": "2026-12-27T22:20:55.934886+00:00",
+      "last_seen": "2026-12-27T22:20:55.934886+00:00",
+      "name": "get_payment",
+      "pin_matches": true,
+      "pinned_hash": "5bc9e329dc5b25f6038df96b7a7c824f171b9584d573c1230bee3de6958c5d67",
+      "status": "pending"
+    }
+  ]
+}
