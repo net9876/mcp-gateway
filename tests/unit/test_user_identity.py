@@ -40,7 +40,7 @@ from mcpgw.credentials.obo import (
 )
 from mcpgw.identity.delegation import HEADER, TOKEN_TYPE
 from mcpgw.registry.manifest import ManifestError, validate_server
-from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer
+from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer, load_registry
 from tests.conftest import (
     AUDIENCE,
     GATEWAY_URL,
@@ -523,3 +523,12 @@ def test_obo_needs_an_internal_server_with_user_roles() -> None:
     gov["credential"] = {"mode": "obo"}
     with pytest.raises(ManifestError, match="scope"):
         validate_server(doc, namespace=namespace, source="x")
+
+
+@pytest.mark.req("AUZ-001")
+def test_payment_users_reach_every_server_their_agent_needs() -> None:
+    registry = load_registry(Path("registry"), {"MCPGW_AGENT_PAYMENT_HOLD_USER_CLIENT_ID": "c"})
+    agent = registry.agent_for("c")
+    assert agent is not None
+    for grant in agent.grants:
+        assert "Mcp.Payments.Lab" in registry.servers[grant.server].user_roles, grant.server

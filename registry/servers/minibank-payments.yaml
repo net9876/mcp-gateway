@@ -13,9 +13,8 @@ remotes:
 _meta:
   io.github.net9876.mcpgw/gateway:
     alias: minibank-payments
-    # Not approved yet: nobody reaches it. After the lab rollout, probe it, add the evidence
-    # bundle and change this to approved in a reviewed PR (docs/user-identity-rollout.md).
-    lifecycle: pending-approval
+    # Approved after its lab rollout and probe (docs/user-identity-rollout.md).
+    lifecycle: approved
     tier: T2
     hosting: internal
     owner_team: gateway-maintainers
