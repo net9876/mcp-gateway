@@ -6,7 +6,7 @@ $schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema
 name: com.microsoft.learn/mcp
 title: Microsoft Learn
 description: Microsoft Learn documentation search and fetch (public, no auth).
-version: "2026.12.11"   # the remote server publishes no version; the date it was pinned
+version: "2026.12.28"   # the remote server publishes no version; the date it was pinned
 websiteUrl: https://learn.microsoft.com/en-us/training/support/mcp
 remotes:
   - type: streamable-http
@@ -27,6 +27,6 @@ _meta:
     # Approved tool definitions (LIFE-002). A change upstream hides the tool until this
     # block is updated in a reviewed PR. Regenerate with: mcpgw probe mslearn --pins
     pinned_tools:
-      microsoft_code_sample_search: 2cf9d9378c09c45f3cc1f7a8eb76937c4e42aabcd0aeb50dba8072cf36b0d057
+      microsoft_code_sample_search: f898fa741c9c6408ae1973666bf577adf4b6775e7c7585cafef80a854a45bfb5
       microsoft_docs_fetch: cd972cb99eeee36091c51acd9444cfbbc28d94d6960428ebbe7fe7a32fd7f9e9
-      microsoft_docs_search: 8b42bfde20bc61364e808a7700c92c28dc2556d3ab9b99512397fe6adac1f3a7
+      microsoft_docs_search: c9669d9c3ce209cbed975b19f292b86c853824509dc3fbc7f023e2371217f671
