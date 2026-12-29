@@ -30,7 +30,7 @@ sequenceDiagram
 3. **The issuer is asked before every tool call and every listing**, after our own policy allowed the call and before any token is exchanged. The answer is never cached. No answer, an unknown answer or no configured address means no call (`grant_authority_unavailable`).
 4. **A call has an ID**, so that a retry is counted once. A client may send `io.github.net9876.a2agw/call-id` in `_meta`; otherwise the tool and its arguments make the ID.
 5. **It never adds a right.** Agent grants, user roles, approvals, pins and the upstream's own check apply as before.
-6. **The issuer sees no content:** the tool name and a hash of the arguments. The audit records grant, root, task and resource.
+6. **The issuer sees no content:** the tool name and a hash of the arguments. The audit records grant, holder, task and resource; the A2A Gateway's audit has the same grant with its `root_id`.
 7. **A second tool on `minibank-payments`**, `get_risk_signals`, with the same check on the record. Two agents of one task thus need different tools on the same payment.
 
 ## Alternatives

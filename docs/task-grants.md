@@ -30,7 +30,7 @@ Decision and diagram: [ADR 0019](adr/0019-task-grants-on-tool-calls.md). This is
 
 - The test in A2A Gateway's `docs/multi-hop.md`.
 - The single-hop question ("Why is PAY-1042 on hold?" to `payment-hold-user`) and `agent-sample-lab` still work.
-- The audit has `task_grant` with grant, root, task and resource for each tool call, and no argument values.
+- The audit has `task_grant` with grant, holder, task and resource for each tool call, and no argument values.
 
 **Azure result, 2026-12-29:** the two-user test passed. Three agents each made one tool call under one task, all confirmed by the A2A Gateway; the user without access got nothing. The single-hop question and `agent-sample-lab` were not repeated after this rollout. Details, and what was checked locally only: A2A Gateway `docs/multi-hop.md`.
 
