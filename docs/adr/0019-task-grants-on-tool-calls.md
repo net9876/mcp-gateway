@@ -1,6 +1,6 @@
 # ADR 0019: A task grant limits arguments, and its issuer is asked before every call
 
-Date: 2026-12-29. Status: proposed (accepted when this pull request is merged). Builds on ADR 0018. Counterpart: A2A Gateway ADR 0016, which has the task policy and the grant tree.
+Date: 2026-12-29. Status: accepted. Builds on ADR 0018. Counterpart: A2A Gateway ADR 0016, which has the task policy and the grant tree.
 
 ## Context
 
@@ -44,4 +44,4 @@ sequenceDiagram
 - One more request for each call. In the lab it can also wake the A2A Gateway; it has 20 seconds.
 - For agents that require a grant, the MCP Gateway now depends on the A2A Gateway. Others do not notice an outage.
 - Only exact values can be allowed, not ranges or patterns.
-- Not proven in Azure yet; `docs/task-grants.md` keeps the result.
+- Refusals (revoked, expired, wrong argument, empty budget) were tested locally, not in Azure. Allowed calls ran in the lab on 2026-12-29.
