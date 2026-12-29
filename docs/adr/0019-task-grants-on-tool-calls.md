@@ -1,6 +1,6 @@
 # ADR 0019: A task grant limits arguments, and its issuer is asked before every call
 
-Date: 2026-12-29. Status: proposed (accepted when this pull request is merged). Builds on ADR 0018. Counterpart: A2A Gateway ADR 0016, which has the task policy and the grant tree.
+Date: 2026-12-29. Status: accepted. Builds on ADR 0018. Counterpart: A2A Gateway ADR 0016, which has the task policy and the grant tree.
 
 ## Context
 
@@ -30,7 +30,7 @@ sequenceDiagram
 3. **The issuer is asked before every tool call and every listing**, after our own policy allowed the call and before any token is exchanged. The answer is never cached. No answer, an unknown answer or no configured address means no call (`grant_authority_unavailable`).
 4. **A call has an ID**, so that a retry is counted once. A client may send `io.github.net9876.a2agw/call-id` in `_meta`; otherwise the tool and its arguments make the ID.
 5. **It never adds a right.** Agent grants, user roles, approvals, pins and the upstream's own check apply as before.
-6. **The issuer sees no content:** the tool name and a hash of the arguments. The audit records grant, root, task and resource.
+6. **The issuer sees no content:** the tool name and a hash of the arguments. The audit records grant, holder, task and resource; the A2A Gateway's audit has the same grant with its `root_id`.
 7. **A second tool on `minibank-payments`**, `get_risk_signals`, with the same check on the record. Two agents of one task thus need different tools on the same payment.
 
 ## Alternatives
@@ -44,4 +44,4 @@ sequenceDiagram
 - One more request for each call. In the lab it can also wake the A2A Gateway; it has 20 seconds.
 - For agents that require a grant, the MCP Gateway now depends on the A2A Gateway. Others do not notice an outage.
 - Only exact values can be allowed, not ranges or patterns.
-- Not proven in Azure yet; `docs/task-grants.md` keeps the result.
+- Refusals (revoked, expired, wrong argument, empty budget) were tested locally, not in Azure. Allowed calls ran in the lab on 2026-12-29.
