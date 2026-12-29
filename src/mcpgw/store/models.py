@@ -130,6 +130,7 @@ class Agent(Base):
     client_id_env: Mapped[str | None] = mapped_column(String(255), default=None)
     on_behalf_of: Mapped[bool] = mapped_column(default=False)  # IDN-007
     requires_delegation: Mapped[bool] = mapped_column(default=False)  # ADR 0018
+    requires_grant: Mapped[bool] = mapped_column(default=False)  # ADR 0019
 
     grants: Mapped[list[RoleGrant]] = relationship(
         back_populates="agent", cascade="all, delete-orphan", order_by="RoleGrant.server_alias"

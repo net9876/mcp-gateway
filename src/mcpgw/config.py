@@ -74,6 +74,17 @@ class Settings(BaseSettings):
         "key, as JSON. Two entries during a rotation.",
     )
 
+    # --- Task grants (ADR 0019) --------------------------------------------------------
+    grant_authority_url: str | None = Field(
+        default=None,
+        description="The A2A gateway's `/v1/grants/authorize`, asked before every call under a "
+        "task grant. Empty = such calls are refused.",
+    )
+    grant_authority_scope: str | None = Field(
+        default=None,
+        description="Scope of this gateway's own token for it, `api://<A2A gateway>/.default`.",
+    )
+
     # --- Public surface ---------------------------------------------------------------
     resource_url: str = Field(
         default="http://localhost:8080/mcp",

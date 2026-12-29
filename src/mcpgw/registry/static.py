@@ -120,6 +120,8 @@ class Agent:
     on_behalf_of: bool = False
     # ADR 0018: refused without a user and without signed limits from the A2A gateway.
     requires_delegation: bool = False
+    # ADR 0019: and those limits must be a task grant, checked with the A2A gateway per call.
+    requires_grant: bool = False
 
 
 @dataclass(slots=True)
@@ -211,6 +213,7 @@ def _agent_from(doc: Mapping[str, Any], env: Mapping[str, str]) -> tuple[str, Ag
         grants=grants,
         on_behalf_of=bool(doc.get("on_behalf_of", False)),
         requires_delegation=bool(doc.get("requires_delegation", False)),
+        requires_grant=bool(doc.get("requires_grant", False)),
     )
 
 

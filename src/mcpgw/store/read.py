@@ -81,5 +81,6 @@ async def load_registry_from_db(
             ),
             on_behalf_of=a.on_behalf_of,
             requires_delegation=a.requires_delegation,
+            requires_grant=a.requires_grant,
         )
     return reg

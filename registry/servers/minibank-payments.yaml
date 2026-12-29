@@ -5,7 +5,7 @@ $schema: https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema
 name: io.github.net9876/minibank-payments
 title: MiniBank payments (signed-in users)
 description: Status and hold reason of the synthetic payments shared with the user (read-only).
-version: "2026.12.27"
+version: "2026.12.29"
 repository: {url: "https://github.com/net9876/mcp-gateway", source: github, subfolder: servers/minibank-payments}
 remotes:
   - type: streamable-http
@@ -31,6 +31,8 @@ _meta:
     # Hash of the tool as this server lists it (run locally 2026-12-27); probe again in the lab.
     pinned_tools:
       get_payment: 5bc9e329dc5b25f6038df96b7a7c824f171b9584d573c1230bee3de6958c5d67
+      # ADR 0019, for the fraud agent; run locally 2026-12-29.
+      get_risk_signals: a780377338624e0b5fae06b76bf679dac1291bfcfef15b00b6fcfab10d0b67c6
     limits:
       timeout_seconds: 60
       list_timeout_seconds: 60

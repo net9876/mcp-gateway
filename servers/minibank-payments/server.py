@@ -37,6 +37,23 @@ PAYMENTS = {
 }
 
 
+class RiskSignals(BaseModel):
+    payment_id: str
+    risk_level: Literal["low", "medium", "high"]
+    signals: list[str]
+
+
+# Synthetic, for the fraud agent (ADR 0019).
+RISK = {
+    "PAY-1042": RiskSignals(
+        payment_id="PAY-1042",
+        risk_level="medium",
+        signals=["FIRST_PAYMENT_TO_BENEFICIARY", "BENEFICIARY_NAME_MISMATCH"],
+    ),
+    "PAY-1030": RiskSignals(payment_id="PAY-1030", risk_level="low", signals=[]),
+}
+
+
 @mcp.tool()
 async def get_payment(
     payment_id: Annotated[str, Field(pattern=r"^PAY-[0-9]{4}$")],
@@ -46,6 +63,17 @@ async def get_payment(
     if not may_read(settings, payment_id) or payment is None:
         raise ToolError("No such payment, or it is not shared with this user.")
     return payment
+
+
+@mcp.tool()
+async def get_risk_signals(
+    payment_id: Annotated[str, Field(pattern=r"^PAY-[0-9]{4}$")],
+) -> RiskSignals:
+    """Risk signals of a synthetic payment shared with the signed-in user."""
+    signals = RISK.get(payment_id)
+    if not may_read(settings, payment_id) or signals is None:
+        raise ToolError("No such payment, or it is not shared with this user.")
+    return signals
 
 
 if __name__ == "__main__":

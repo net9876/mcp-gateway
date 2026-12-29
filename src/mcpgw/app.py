@@ -54,6 +54,7 @@ from mcpgw.dataplane.metrics import TrafficMetrics
 from mcpgw.dataplane.tracing import TraceContextMiddleware
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.delegation import DelegationVerifier
+from mcpgw.identity.grants import GrantAuthority, HttpGrantAuthority, managed_identity_token
 from mcpgw.identity.tokens import AuthFailure, EntraTokenVerifier, JwksCache, JwksFetcher
 from mcpgw.policy.opa import OpaPdp
 from mcpgw.policy.pdp import PolicyDecisionPoint
@@ -249,6 +250,7 @@ def create_app(
     state_store: StateStore | None = None,
     admission_store: AdmissionStore | None = None,
     token_exchanger: TokenExchanger | None = None,
+    grant_authority: GrantAuthority | None = None,
 ) -> Starlette:
     settings = settings or Settings()
     # OBS-001 (ADR 0013): before any meter or tracer is used; off without an OTLP endpoint.
@@ -300,6 +302,13 @@ def create_app(
             client_assertion=managed_identity_assertion(settings.azure_client_id),
             audiences=settings.obo_audiences,
         )
+    if grant_authority is None and settings.grant_authority_url:
+        if not settings.grant_authority_scope:
+            raise RuntimeError("MCPGW_GRANT_AUTHORITY_URL needs MCPGW_GRANT_AUTHORITY_SCOPE")
+        grant_authority = HttpGrantAuthority(
+            settings.grant_authority_url,
+            managed_identity_token(settings.grant_authority_scope, settings.azure_client_id),
+        )
     user_tokens = DelegatedTokens(token_exchanger) if token_exchanger is not None else None
     verifier = EntraTokenVerifier(
         jwks=JwksCache(
@@ -340,6 +349,7 @@ def create_app(
         upstreams=upstreams,
         delegations=_delegations_for(settings),
         user_tokens=user_tokens,
+        grant_authority=grant_authority,
         audit=audit_sink,
         separator=settings.tool_separator,
         governance_namespace=settings.governance_namespace,
@@ -473,6 +483,8 @@ def create_app(
         await upstreams.aclose()
         if user_tokens is not None:
             await user_tokens.aclose()
+        if grant_authority is not None:
+            await grant_authority.aclose()
         await store.aclose()
         await admission.aclose()
         if engine is not None:

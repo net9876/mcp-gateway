@@ -30,6 +30,7 @@ from mcpgw.config import Settings
 from mcpgw.credentials.obo import TokenExchanger
 from mcpgw.credentials.store import SecretCache
 from mcpgw.dataplane.admission import AdmissionStore
+from mcpgw.identity.grants import GrantAuthority
 from mcpgw.policy.pdp import Decision
 from mcpgw.registry.static import Agent, Grant, Registry, UpstreamServer
 from mcpgw.sessions.store import StateStore
@@ -328,6 +329,7 @@ async def running_gateway(
     admission_store: AdmissionStore | None = None,
     pdp: FakePdp | None = None,
     token_exchanger: TokenExchanger | None = None,
+    grant_authority: GrantAuthority | None = None,
     **settings_overrides: Any,
 ) -> AsyncIterator[Harness]:
     audit = MemorySink()
@@ -358,6 +360,7 @@ async def running_gateway(
         state_store=state_store,
         admission_store=admission_store,
         token_exchanger=token_exchanger,
+        grant_authority=grant_authority,
         upstream_transport=None
         if real_network
         else (lambda: httpx2.ASGITransport(app=upstream.app)),
