@@ -101,6 +101,8 @@ variable "user_identity" {
     # a2a-gateway: terraform output user_identity, and `a2agw delegation-key public`
     delegation_issuer = string
     delegation_keys   = map(string)
+    # a2a-gateway: terraform output multi_hop (ADR 0019, docs/task-grants.md)
+    grant_authority = optional(object({ url = string, scope = string }))
   })
   default = null
 }
@@ -224,6 +226,7 @@ module "lab" {
     payment_readers    = var.user_identity.payment_readers
     delegation_issuer  = var.user_identity.delegation_issuer
     delegation_keys    = var.user_identity.delegation_keys
+    grant_authority    = var.user_identity.grant_authority
   }
 }
 
@@ -237,6 +240,11 @@ module "deploy_oidc" {
   acr_id                       = module.lab.acr_id
   container_app_ids            = module.lab.container_app_ids
   container_app_environment_id = module.lab.container_app_environment_id
+}
+
+output "gateway_identity_name" {
+  description = "For a2a-gateway's terraform.tfvars (mcp_gateway_identity, ADR 0019)."
+  value       = module.lab.gateway_identity_name
 }
 
 output "gateway_url" {

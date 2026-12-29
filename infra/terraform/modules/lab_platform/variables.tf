@@ -177,6 +177,9 @@ variable "user_identity" {
     payment_readers    = map(list(string))
     delegation_issuer  = string
     delegation_keys    = map(string)
+    # ADR 0019: where that gateway answers whether a task grant is still valid. null = agents
+    # that require a grant are refused.
+    grant_authority = optional(object({ url = string, scope = string }))
   })
   default = null
 }

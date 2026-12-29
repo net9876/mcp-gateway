@@ -30,7 +30,7 @@ locals {
     for name, id in var.agent_client_ids :
     "MCPGW_${upper(replace(name, "-", "_"))}_CLIENT_ID" => id
   }
-  common_env = merge(local.agent_env, local.user_identity_env, {
+  common_env = merge(local.agent_env, local.user_identity_env, local.grant_authority_env, {
     MCPGW_TENANT_ID                = var.tenant_id
     MCPGW_AUDIENCE                 = jsonencode([var.gateway_client_id, "api://${var.gateway_client_id}"])
     MCPGW_USER_CLIENT_IDS          = jsonencode(var.user_client_ids)
@@ -55,6 +55,13 @@ locals {
     MCPGW_DELEGATION_ISSUER   = var.user_identity.delegation_issuer
     MCPGW_DELEGATION_AUDIENCE = "api://mcpgw-lab"
     MCPGW_DELEGATION_KEYS     = jsonencode(var.user_identity.delegation_keys)
+  }
+
+  # Task grants (ADR 0019). Signs in there as this gateway's own managed identity.
+  grant_authority = var.user_identity == null ? null : var.user_identity.grant_authority
+  grant_authority_env = local.grant_authority == null ? {} : {
+    MCPGW_GRANT_AUTHORITY_URL   = local.grant_authority.url
+    MCPGW_GRANT_AUTHORITY_SCOPE = local.grant_authority.scope
   }
 
   # OBS-001 (ADR 0013): OTLP export, only when an endpoint is set. The auth header is a

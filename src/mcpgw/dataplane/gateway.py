@@ -43,6 +43,7 @@ from mcpgw.dataplane.metrics import TrafficMetrics
 from mcpgw.dataplane.upstream import UpstreamPool
 from mcpgw.identity.delegation import HEADER as DELEGATION_HEADER
 from mcpgw.identity.delegation import Delegation, DelegationError, DelegationVerifier
+from mcpgw.identity.grants import GrantAuthority, GrantRefused, GrantUnavailable
 from mcpgw.identity.tokens import Principal, principal_from
 from mcpgw.policy.pdp import SHADOW_UNAVAILABLE, Decision, PolicyDecisionPoint
 from mcpgw.registry.static import Registry, UpstreamServer
@@ -88,6 +89,8 @@ class GatewayDeps:
     # ADR 0018. None = not configured: whatever needs it is refused.
     delegations: DelegationVerifier | None = None
     user_tokens: DelegatedTokens | None = None
+    # ADR 0019. None = every call under a task grant is refused.
+    grant_authority: GrantAuthority | None = None
 
 
 # Per-request record (NFR-PERF-001, OBS-002): stages add milliseconds here while a request
@@ -149,6 +152,10 @@ def _label(*, server: str | None = None, tool: str | None = None) -> None:
 
 DELEGATION = "mcpgw.delegation"  # ADR 0018
 DELEGATION_LIMIT = "mcpgw.delegation_limit"
+TASK_GRANT = "mcpgw.task_grant"  # ADR 0019
+CALL_ID_META = "io.github.net9876.a2agw/call-id"
+"""``_meta`` key: one ID for all attempts of one call. Without it, the same tool with the same
+arguments under one grant is the same call."""
 USER_REQUIRED = "mcpgw.user_required"
 SUSPENDED = "mcpgw.suspended"
 RATE_LIMITED = "mcpgw.rate_limited"
@@ -341,6 +348,14 @@ def _identity_detail(principal: Principal, delegation: Delegation | None) -> dic
     if delegation is not None:
         detail["origin"] = delegation.origin
         detail["chain"] = delegation.chain
+        if delegation.grant is not None:
+            g = delegation.grant
+            detail["task_grant"] = {
+                "grant": g.grant_id,
+                "task": g.task,
+                "resource": g.resource,
+                "holder": g.holder,
+            }
     return detail
 
 
@@ -465,7 +480,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             code = "delegation_untrusted"
         else:
             try:
-                return deps.delegations.verify(values[0], principal)
+                found = deps.delegations.verify(values[0], principal)
+                needs_grant = principal.agent is not None and principal.agent.requires_grant
+                if found.grant is not None or not needs_grant:
+                    return found
+                code = "grant_missing"
             except DelegationError as exc:
                 code = exc.code
         if code is None:
@@ -489,6 +508,24 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
             f"Denied by policy {DELEGATION}: no valid delegation for this request",
             data={"policy_id": DELEGATION, "reason": code, "request_id": _request_id(ctx)},
         )
+
+    async def check_grant(delegation: Delegation, call: dict[str, str] | None) -> tuple[str, bool]:
+        """Asks the A2A gateway. Returns ("", False), or a refusal code and whether it was an
+        outage rather than a decision."""
+        assert delegation.grant is not None
+        t0 = time.perf_counter()
+        try:
+            if deps.grant_authority is None:
+                return "grant_authority_not_configured", True
+            await deps.grant_authority.check(delegation.grant.assertion, call)
+            return "", False
+        except GrantRefused as exc:
+            return exc.code, False
+        except GrantUnavailable as exc:
+            log.warning("grant check failed: %s", exc)
+            return "grant_authority_unavailable", True
+        finally:
+            _add_time("grant", t0)
 
     async def admit(
         method: str,
@@ -675,6 +712,26 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         principal = await require_principal("tools/list", ctx)
         delegation = delegation_for("tools/list", ctx, principal)
         rid = _request_id(ctx)
+        if delegation is not None and delegation.grant is not None:
+            code, outage = await check_grant(delegation, None)
+            if code:
+                emit_refusal(
+                    "tools/list",
+                    ctx,
+                    principal,
+                    None,
+                    None,
+                    None,
+                    TASK_GRANT,
+                    code,
+                    _identity_detail(principal, delegation),
+                    decision="error" if outage else "deny",
+                )
+                raise MCPError(
+                    ERR_UNAVAILABLE if outage else ERR_FORBIDDEN,
+                    f"Denied by policy {TASK_GRANT}: {code}",
+                    data={"policy_id": TASK_GRANT, "reason": code, "request_id": rid},
+                )
         servers = (
             ([reg.servers[scoped]] if scoped in reg.servers else [])
             if scoped is not None
@@ -868,6 +925,11 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         limited = _identity_limit(principal, delegation, server, upstream_tool)
         if limited is not None:
             refuse(ERR_FORBIDDEN, *limited)
+        grant = delegation.grant if delegation is not None else None
+        if grant is not None:  # ADR 0019: exactly the resource and values of the task
+            problem = grant.problem(f"{alias}.{upstream_tool}", params.arguments or {})
+            if problem is not None:
+                refuse(ERR_FORBIDDEN, TASK_GRANT, problem, "arguments_not_granted")
 
         # Limits that apply to this tool (manifest values tighten gateway defaults).
         server_rate, tool_limits = effective(
@@ -989,6 +1051,28 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     "request_id": rid,
                 },
             )
+
+        # ADR 0019: still valid, and within the budget all branches of the task share? Asked last
+        # among the decisions, so a call that is refused anyway spends nothing.
+        if delegation is not None and grant is not None:
+            sent: Any = (params.meta or {}).get(CALL_ID_META)
+            arguments_hash = argument_hash(params.arguments or {}) or ""
+            tool_name = f"{alias}.{upstream_tool}"
+            call = {
+                "tool": tool_name,
+                "arguments_sha256": arguments_hash,
+                "call_id": sent
+                if isinstance(sent, str) and 0 < len(sent) <= 128
+                else f"{tool_name}:{arguments_hash}",
+            }
+            code, outage = await check_grant(delegation, call)
+            if code:
+                finish("error" if outage else "deny", policy_id=TASK_GRANT, error_code=code)
+                raise MCPError(
+                    ERR_UNAVAILABLE if outage else ERR_FORBIDDEN,
+                    f"Denied by policy {TASK_GRANT}: {code}",
+                    data={"policy_id": TASK_GRANT, "reason": code, "request_id": rid},
+                )
 
         # ADR 0018: exchange the user's token after the allow, so a denied call never asks
         # Entra for one. A failure ends the call; there is no app-only fallback.

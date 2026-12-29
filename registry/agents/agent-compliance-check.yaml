@@ -1,0 +1,12 @@
+# Specialist of the multi-hop payment-hold task (ADR 0019; A2A Gateway ADR 0016). Works only for a
+# signed-in user and only under a task grant, which also limits the arguments of its one tool.
+name: agent-compliance-check
+client_id_env: MCPGW_AGENT_COMPLIANCE_CHECK_CLIENT_ID
+owner: gateway-maintainers
+purpose: Reads the hold policy for a reason code, for a signed-in user.
+on_behalf_of: true
+requires_delegation: true
+requires_grant: true
+grants:
+  - server: minibank-policy-mcp
+    tools: [get_hold_policy]

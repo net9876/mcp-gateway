@@ -1,0 +1,12 @@
+# Specialist of the multi-hop payment-hold task (ADR 0019; A2A Gateway ADR 0016). Works only for a
+# signed-in user and only under a task grant, which also limits the arguments of its one tool.
+name: agent-payment-lead
+client_id_env: MCPGW_AGENT_PAYMENT_LEAD_CLIENT_ID
+owner: gateway-maintainers
+purpose: Reads the held payment and asks the fraud agent, for a signed-in user.
+on_behalf_of: true
+requires_delegation: true
+requires_grant: true
+grants:
+  - server: minibank-payments
+    tools: [get_payment]

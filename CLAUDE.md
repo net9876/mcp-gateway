@@ -33,7 +33,7 @@ uv run python scripts/dev_token.py init && docker compose -f docker/compose.yaml
 
 ## Rules (from the implementation brief; do not relax without the owner)
 
-- Never pass the agent's token to an upstream (IDN-003). Servers with credential mode `obo` get a token exchanged for the user; if that fails the call fails, never app-only (ADR 0018). Tokens never appear in logs, audit events or policy input.
+- Never pass the agent's token to an upstream (IDN-003). Servers with credential mode `obo` get a token exchanged for the user; if that fails the call fails, never app-only (ADR 0018). Agents with `requires_grant` need a task grant, and its issuer is asked before every call; no answer means no call (ADR 0019). Tokens never appear in logs, audit events or policy input.
 - Default deny. If OPA cannot answer, deny (`gateway.pdp_unavailable`).
 - Nothing deployment-specific in `src/` (DEC-05): tenant, audience, hostnames, namespace are configuration. Agent client IDs in manifests use `client_id_env`.
 - The repo must be publish-safe at every commit: no secrets, tenant/subscription/object GUIDs, emails, internal hostnames. CI runs gitleaks with a GUID rule over full history.
