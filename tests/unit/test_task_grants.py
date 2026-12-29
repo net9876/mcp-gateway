@@ -104,7 +104,7 @@ async def refused(w: World, assertion: str, arguments: dict[str, Any] = PAYMENT)
     return f"{data['policy_id']}:{data['reason']}"
 
 
-@pytest.mark.req("AUZ-005", "AUD-001")
+@pytest.mark.req("AUZ-003", "AUZ-005", "AUD-001")
 async def test_granted_call_is_counted_and_traceable(w: World, authority: Authority) -> None:
     value = grant()
     assert SECRET_REASON in await w.read(assertion=value)

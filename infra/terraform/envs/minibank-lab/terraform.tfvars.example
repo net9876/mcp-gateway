@@ -19,4 +19,6 @@ github_subject_prefix = "repo:<owner>@<owner-id>/<name>@<repo-id>"
 #   payment_readers   = { "PAY-1042" = ["<object-id of alice>"] }
 #   delegation_issuer = "https://<a2a gateway>"
 #   delegation_keys   = { "a2agw-1" = "<public key>" }
+#   # Task grants (ADR 0019, docs/task-grants.md); values: a2a-gateway, terraform output multi_hop
+#   grant_authority   = { url = "https://<a2a gateway>/v1/grants/authorize", scope = "api://<a2a gateway app>/.default" }
 # }
