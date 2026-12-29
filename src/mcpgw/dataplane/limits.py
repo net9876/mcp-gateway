@@ -65,6 +65,7 @@ class ToolLimits:
     rate_total: Rate | None = None  # the server for all agents together (upstream protection)
     weight: int = 1  # units of rate and quota one call consumes (POL-010 e)
     max_concurrency: int | None = None  # calls in flight to the server, all agents (POL-012)
+    result_fields: frozenset[str] | None = None  # None = the whole result (DATA-004, ADR 0020)
 
 
 def effective(
@@ -82,7 +83,9 @@ def effective(
     def rate(v: Any) -> Rate | None:
         return Rate.parse(str(v)) if v else None
 
+    fields = t.get("result_fields")
     return rate(s.get("rate_per_agent")), ToolLimits(
+        result_fields=frozenset(str(f) for f in fields) if fields is not None else None,
         rate_per_agent=rate(t.get("rate_per_agent")),
         rate_total=rate(s.get("rate_total")),
         weight=int(t.get("weight", 1)),

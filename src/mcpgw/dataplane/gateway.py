@@ -56,6 +56,7 @@ ERR_UNKNOWN_TOOL = -32602  # INVALID_PARAMS, as the spec uses for unknown tools
 ERR_UPSTREAM = -32002
 ERR_UNAUTHENTICATED = -32001
 ERR_RATE_LIMITED = -32004
+RESULT_FIELDS = "mcpgw.result_fields"
 ERR_LIMIT = -32005  # payload size / depth limits (POL-006)
 ERR_UNAVAILABLE = -32007  # a gateway dependency (limit store) is down (POL-013)
 # Architecture D6: the upstream needs a server-to-client request (elicitation, roots, ...)
@@ -1260,6 +1261,26 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
                     f"Tool result is {size} bytes, limit {tool_limits.max_response_bytes}",
                     data={"policy_id": "mcpgw.payload_limit", "request_id": rid},
                 )
+            # DATA-004: only the fields the manifest names (ADR 0020).
+            if tool_limits.result_fields is not None and not result.is_error:
+                narrowed = keep_fields(result, tool_limits.result_fields)
+                if narrowed is None:
+                    finish(
+                        "error",
+                        policy_id=RESULT_FIELDS,
+                        upstream_status="ok",
+                        error_code="result_unstructured",
+                    )
+                    raise MCPError(
+                        ERR_UPSTREAM,
+                        "The tool's result has no structured content; it was withheld, "
+                        "but the tool did run",
+                        data={"policy_id": RESULT_FIELDS, "request_id": rid},
+                    )
+                result, removed = narrowed
+                if removed:
+                    event.detail["result_fields_removed"] = removed
+                doc = result.model_dump(mode="json", by_alias=True, exclude_none=True)
             # SEC-010: the result may carry data the agent must not see.
             if actions.response != "off":
                 t0 = time.perf_counter()
@@ -1314,6 +1335,20 @@ def build_server(deps: GatewayDeps) -> Server[Any]:
         on_list_tools=instrumented(deps, "tools/list", on_list_tools),
         on_call_tool=instrumented(deps, "tools/call", on_call_tool),
     )
+
+
+def keep_fields(
+    result: types.CallToolResult, allowed: frozenset[str]
+) -> tuple[types.CallToolResult, int] | None:
+    """The result with only the allowed top-level fields, and how many were removed. None when
+    there is nothing structured to choose from. Text and other content usually repeat the
+    structured part, so they are replaced and ``_meta`` is dropped."""
+    data = result.structured_content
+    if not isinstance(data, dict):
+        return None
+    kept = {k: v for k, v in data.items() if k in allowed}
+    text = types.TextContent(type="text", text=json.dumps(kept, ensure_ascii=False))
+    return types.CallToolResult(content=[text], structured_content=kept), len(data) - len(kept)
 
 
 def instrumented[P, R](

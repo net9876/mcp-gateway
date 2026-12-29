@@ -175,6 +175,13 @@
                 "type": "string",
                 "pattern": "^\\s*\\d+\\s*/\\s*(s|sec|second|min|minute|h|hour)\\s*$"
               },
+              "result_fields": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {"type": "string", "minLength": 1, "maxLength": 100},
+                "description": "Top-level fields of the tool's structured result that agents may get; all others are removed (ADR 0020)."
+              },
               "weight": {
                 "type": "integer",
                 "minimum": 1,
