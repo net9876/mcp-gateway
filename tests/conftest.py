@@ -244,6 +244,15 @@ def make_upstream(tools: list[types.Tool] | None = None) -> Upstream:
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text="x" * int(args.get("size", 1)))]
             )
+        if params.name == "record":  # not listed: for structured results (ADR 0020)
+            if args.get("fail"):
+                error = types.TextContent(type="text", text="no such record")
+                return types.CallToolResult(content=[error], is_error=True)
+            data = {"payment_id": "PAY-1042", "status": "held", "account": "SECRET-ACCOUNT"}
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=json.dumps(data))],
+                structured_content=data,
+            )
         query = args.get("query", "")
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=f"results for {query}")]

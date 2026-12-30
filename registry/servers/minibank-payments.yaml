@@ -36,3 +36,6 @@ _meta:
     limits:
       timeout_seconds: 60
       list_timeout_seconds: 60
+      tools:   # what agents get of a result (ADR 0020); a new field needs a review
+        get_payment: {result_fields: [payment_id, status, reason]}
+        get_risk_signals: {result_fields: [payment_id, risk_level, signals]}
